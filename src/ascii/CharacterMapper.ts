@@ -13,6 +13,12 @@ export class CharacterMapper {
   chars = '';
   glyphCount = 14;
 
+  /** 月尘专用图集：字符集 + 逸散字符池（×、˙） */
+  readonly DUST_EXTRA = ['×', '˙'];
+  dustCanvas = document.createElement('canvas');
+  dustTexture: THREE.CanvasTexture;
+  dustCount = 0;
+
   constructor() {
     this.canvas = document.createElement('canvas');
     this.texture = new THREE.CanvasTexture(this.canvas);
@@ -22,6 +28,14 @@ export class CharacterMapper {
     this.texture.wrapS = THREE.ClampToEdgeWrapping;
     this.texture.wrapT = THREE.ClampToEdgeWrapping;
     this.texture.colorSpace = THREE.SRGBColorSpace;
+
+    this.dustTexture = new THREE.CanvasTexture(this.dustCanvas);
+    this.dustTexture.minFilter = THREE.LinearFilter;
+    this.dustTexture.magFilter = THREE.LinearFilter;
+    this.dustTexture.generateMipmaps = false;
+    this.dustTexture.wrapS = THREE.ClampToEdgeWrapping;
+    this.dustTexture.wrapT = THREE.ClampToEdgeWrapping;
+
     this.build(0);
   }
 
@@ -29,18 +43,25 @@ export class CharacterMapper {
     const set = CHARSETS[Math.max(0, Math.min(CHARSETS.length - 1, index))];
     this.chars = set.chars;
     this.glyphCount = set.chars.length;
-    const ctx = this.canvas.getContext('2d')!;
-    this.canvas.width = this.glyphCount * this.cellPx;
-    this.canvas.height = this.cellPx;
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.rasterize(this.canvas, this.texture, this.chars);
+    // 月尘图集 = 字符集 + ×、˙
+    this.dustCount = this.chars.length + this.DUST_EXTRA.length;
+    this.rasterize(this.dustCanvas, this.dustTexture, this.chars + this.DUST_EXTRA.join(''));
+  }
+
+  private rasterize(canvas: HTMLCanvasElement, texture: THREE.CanvasTexture, chars: string): void {
+    const ctx = canvas.getContext('2d')!;
+    canvas.width = chars.length * this.cellPx;
+    canvas.height = this.cellPx;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `500 ${Math.round(this.cellPx * 0.78)}px "JetBrains Mono", "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace`;
-    for (let i = 0; i < this.glyphCount; i++) {
-      ctx.fillText(set.chars[i], i * this.cellPx + this.cellPx / 2, this.cellPx / 2 + 2);
+    ctx.font = `500 ${Math.round(this.cellPx * 0.78)}px "JetBrains Mono", "IBM Plex Mono", ui-monospace, Menlo, Consolas, "Noto Sans SC", monospace`;
+    for (let i = 0; i < chars.length; i++) {
+      ctx.fillText(chars[i], i * this.cellPx + this.cellPx / 2, this.cellPx / 2 + 2);
     }
-    this.texture.needsUpdate = true;
+    texture.needsUpdate = true;
   }
 
   /** 亮度(0..1) → 字形索引（CPU 侧工具，HUD 调试用） */

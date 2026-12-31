@@ -1,4 +1,5 @@
 import { COLORS, QUALITY } from './config/visualConfig';
+import { t } from './i18n';
 
 /**
  * fallback — WebGL 不可用时的 Canvas 2D 降级画面
@@ -15,7 +16,8 @@ export function showFallback(): void {
   fb.appendChild(canvas);
   const note = document.createElement('div');
   note.className = 'fb-note';
-  note.textContent = 'WEBGL UNAVAILABLE — CANVAS 2D DEGRADED VIEW';
+  note.setAttribute('data-i18n', 'fallback.note');
+  note.textContent = t('fallback.note');
   fb.appendChild(note);
   window.addEventListener('resize', () => {
     canvas.width = window.innerWidth;

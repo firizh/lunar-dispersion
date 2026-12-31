@@ -3,10 +3,12 @@
  * 负责场景模块与 HUD 之间的解耦通信。
  */
 
+export type Lang = 'zh' | 'en';
+
 export interface EventMap {
   'anomaly:state': { state: number; label: string }; // 0 dormant / 1 active / 2 resonance
-  'anomaly:angle': number; // 拖拽导致的旋转变化（度）
   'charset:change': void;
+  lang: Lang;
   'meteor:spawn': { id: number };
   'meteor:collapse': { id: number };
   'moon:pulse': { x: number; y: number };

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { visual, resetVisual, CHARSETS } from '../config/visualConfig';
+import { visual, resetVisual } from '../config/visualConfig';
 import { events } from './EventManager';
 import type { SceneManager } from './SceneManager';
 import type { AnimationManager } from './AnimationManager';
@@ -9,7 +9,8 @@ import type { MeteorSystem } from '../scenes/Meteor';
 
 /**
  * InteractionManager — 原生 Pointer Events + 键盘
- * 鼠标移动（阻尼视差）/ 裂隙拖动（惯性）/ 月球点击 / 流星点击 / 滚轮缩放 / 快捷键
+ * 鼠标移动（阻尼视差）/ 裂隙内部平移拖动（惯性）/ 顶点按住旋转 / 月球点击 / 流星点击 / 滚轮缩放 / 快捷键
+ * 光标：顶点悬停 grab · 旋转中 grabbing · 内部 move
  */
 export class InteractionManager {
   /** 阻尼后的视差（NDC 尺度） */
@@ -18,12 +19,9 @@ export class InteractionManager {
   private pointerUV = new THREE.Vector2(-10, -10);
   private raycaster = new THREE.Raycaster();
   private zoomTarget = 1;
-  private moved = 0;
-  private touch = false;
   private prevProx = 0;
 
   onReset: (() => void) | null = null;
-  onMoonPulse: ((x: number, y: number) => void) | null = null;
 
   constructor(
     private sm: SceneManager,
@@ -39,7 +37,6 @@ export class InteractionManager {
     el.addEventListener('pointercancel', this.onUp);
     el.addEventListener('pointerleave', this.onLeave);
     el.addEventListener('wheel', this.onWheel, { passive: false });
-    el.addEventListener('touchstart', () => (this.touch = true), { passive: true });
     window.addEventListener('keydown', this.onKey);
   }
 
@@ -48,56 +45,82 @@ export class InteractionManager {
     const uv = this.sm.pointerToUV(e.clientX, e.clientY);
     this.pointerUV.copy(uv);
     this.targetNDC.set(uv.x * 2 - 1, uv.y * 2 - 1);
-    this.moved += Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0);
+
+    const world = this.sm.uvToWorld(uv);
     if (this.anomaly.dragging) {
-      this.anomaly.dragTo(this.sm.uvToWorld(uv));
+      this.anomaly.dragTo(world);
+      this.setCursor('grabbing');
       return;
     }
-    // hover：靠近裂隙 → ACTIVE；光标样式
-    const world = this.sm.uvToWorld(uv);
-    const nearAnomaly = this.anomaly.hitTest(world, 1.7);
-    this.anomaly.setHover(nearAnomaly || this.touch);
-    this.raycaster.setFromCamera(new THREE.Vector2(uv.x * 2 - 1, uv.y * 2 - 1), this.sm.camera);
-    const overMoon = this.moon.hitTest(this.raycaster) !== null;
-    const overMeteor = this.meteors.active()?.hitTest(uv) ?? false;
-    this.sm.renderer.domElement.style.cursor =
-      overMeteor || overMoon || nearAnomaly ? 'pointer' : 'default';
+
+    // hover：顶点 → 圆环提示 + grab；内部 → move + ACTIVE 显现
+    const vi = this.anomaly.hitTestVertex(world);
+    this.anomaly.setVertexHover(vi);
+    const nearAnomaly = vi >= 0 || this.anomaly.hitTest(world, 1.7);
+    this.anomaly.setHover(nearAnomaly);
+
+    let cursor: string | null = null;
+    if (vi >= 0) cursor = 'grab';
+    else if (this.anomaly.hitTest(world, 1.25)) cursor = 'move';
+    if (!cursor) {
+      this.raycaster.setFromCamera(new THREE.Vector2(uv.x * 2 - 1, uv.y * 2 - 1), this.sm.camera);
+      const overMoon = this.moon.hitTest(this.raycaster) !== null;
+      const overMeteor = this.meteors.active()?.hitTest(uv) ?? false;
+      if (overMeteor || overMoon) cursor = 'pointer';
+    }
+    this.setCursor(cursor ?? 'default');
   };
+
+  private setCursor(c: string): void {
+    const el = this.sm.renderer.domElement;
+    if (el.style.cursor !== c) el.style.cursor = c;
+  }
 
   private onDown = (e: PointerEvent): void => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const uv = this.sm.pointerToUV(e.clientX, e.clientY);
-    this.moved = 0;
     (e.target as Element).setPointerCapture?.(e.pointerId);
 
     // 1. 流星点击 → METEOR COLLAPSE
     if (this.meteors.tryCollapse(uv, this.anomaly.center)) return;
 
-    // 2. 空间裂隙拖动
+    // 2. 顶点按住 → 绕中心旋转（改变共振彩光发射角）
     const world = this.sm.uvToWorld(uv);
-    if (this.anomaly.hitTest(world, 1.25)) {
-      this.anomaly.beginDrag(world);
+    const vi = this.anomaly.hitTestVertex(world);
+    if (vi >= 0) {
+      this.anomaly.beginRotate(world, vi);
+      this.setCursor('grabbing');
       return;
     }
 
-    // 3. 月球点击 → 柔和脉冲
+    // 3. 空间裂隙内部拖动 → 平移
+    if (this.anomaly.hitTest(world, 1.25)) {
+      this.anomaly.beginDrag(world);
+      this.setCursor('grabbing');
+      return;
+    }
+
+    // 4. 月球点击 → 柔和脉冲
     this.raycaster.setFromCamera(new THREE.Vector2(uv.x * 2 - 1, uv.y * 2 - 1), this.sm.camera);
     const dir = this.moon.hitTest(this.raycaster);
     if (dir) {
       this.moon.pulse(dir);
       events.emit('moon:pulse', { x: uv.x, y: uv.y });
-      this.onMoonPulse?.(uv.x, uv.y);
     }
   };
 
   private onUp = (e: PointerEvent): void => {
-    if (this.anomaly.dragging) this.anomaly.endDrag();
+    if (this.anomaly.dragging) {
+      this.anomaly.endDrag();
+      this.setCursor('default');
+    }
     void e;
   };
 
   private onLeave = (): void => {
     this.anomaly.setHover(false);
-    this.targetNDC.set(0, 0);
+    this.anomaly.setVertexHover(-1);
+    if (!this.anomaly.dragging) this.targetNDC.set(0, 0);
   };
 
   // ---------------- 滚轮：平滑缩放 ----------------
@@ -110,7 +133,7 @@ export class InteractionManager {
   private onKey = (e: KeyboardEvent): void => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = (e.target as HTMLElement)?.tagName;
-    const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+    const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON';
     if (typing && e.key !== 'Escape') return;
 
     switch (e.key) {
@@ -124,17 +147,14 @@ export class InteractionManager {
         break;
       case 'a':
       case 'A':
-        if (typing) return; // select 内输入不受影响
         visual.asciiEnabled = !visual.asciiEnabled;
         break;
       case 'h':
       case 'H':
-        if (typing) return;
         visual.hudVisible = !visual.hudVisible;
         break;
       case 'g':
       case 'G':
-        if (typing) return;
         visual.gridVisible = !visual.gridVisible;
         break;
       case 'Escape':
@@ -188,6 +208,5 @@ export class InteractionManager {
     el.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('keydown', this.onKey);
     void this.anim;
-    void CHARSETS;
   }
 }

@@ -7,13 +7,15 @@ import { ASCIIEngine } from './ascii/ASCIIEngine';
 import { lightPhase } from './ascii/SpectrumMapper';
 import { StarField } from './scenes/StarField';
 import { Nebula } from './scenes/Nebula';
+import { BackgroundHalo } from './scenes/BackgroundHalo';
 import { Moon } from './scenes/Moon';
 import { LunarDust } from './scenes/LunarDust';
 import { SpatialAnomaly } from './scenes/SpatialAnomaly';
 import { MeteorSystem } from './scenes/Meteor';
 import { HUD } from './ui/HUD';
 import { ControlPanel } from './ui/ControlPanel';
-import { visual, COLORS, ENV } from './config/visualConfig';
+import { visual, ENV, CONE, RESONANCE_SECONDS } from './config/visualConfig';
+import { t, applyI18n } from './i18n';
 import { showFallback } from './fallback';
 
 /**
@@ -21,6 +23,7 @@ import { showFallback } from './fallback';
  * 组装：场景 → ASCII 后处理 → 叠加层 → 交互 → HUD，并驱动揭幕序列。
  */
 function boot(): void {
+  applyI18n(document); // 默认中文
   const stage = document.getElementById('stage') as HTMLElement;
   const hudRoot = document.getElementById('hud') as HTMLElement;
 
@@ -39,38 +42,60 @@ function boot(): void {
   const anim = new AnimationManager();
   anim.pauseFlag = () => visual.paused;
   const ascii = new ASCIIEngine(sm);
+  const halo = new BackgroundHalo(sm);
   const moon = new Moon(sm);
   const stars = new StarField(sm);
   const nebula = new Nebula(sm);
   const anomaly = new SpatialAnomaly(sm);
-  anomaly.beamTarget = moon.center;
   const dust = new LunarDust(sm, moon, ascii.mapper);
   const meteors = new MeteorSystem(sm);
   const hud = new HUD(hudRoot);
-  const panel = new ControlPanel(hudRoot, {
+  const panel = new ControlPanel(hud.topright, {
     spawnMeteor: () => meteors.spawnNow(),
+    resonance: () => anomaly.resonance(RESONANCE_SECONDS),
     reset: () => interaction.resetAll(),
   });
   const interaction = new InteractionManager(sm, anim, anomaly, moon, meteors);
   interaction.onReset = () => panel.apply();
-  // 调试/验证钩子（无头验证脚本使用）
+
+  // 调试 / 验证钩子
   (window as unknown as { __ld: unknown }).__ld = {
     spawnMeteor: () => meteors.spawnNow(),
     hoverAnomaly: (on: boolean) => anomaly.setHover(on),
+    resonance: () => anomaly.resonance(RESONANCE_SECONDS),
+    vertexScreen: (i: number) => {
+      const v = anomaly.vertexWorld(i);
+      const uv = sm.worldToUV(v);
+      return { x: uv.x * window.innerWidth, y: (1 - uv.y) * window.innerHeight };
+    },
     state: () => ({
       prism: anomaly.label,
-      beam: anomaly.beamLevel,
+      res: anomaly.resLevel,
+      beam: anomaly.resLevel,
+      angle: anomaly.angle,
+      hint: anomaly.hintVertex,
+      drag: anomaly.dragMode,
       fps: anim.fps,
+      lang: document.documentElement.lang,
       uMode: ascii.material.uniforms.uMode.value,
-      uIntro: ascii.material.uniforms.uIntro.value,
-      uCell: ascii.material.uniforms.uCell.value,
-      uRes: [ascii.material.uniforms.uRes.value.x, ascii.material.uniforms.uRes.value.y],
-      charset: ascii.mapper.chars,
+      uResLevel: ascii.material.uniforms.uResLevel.value,
     }),
-    raw: (on: boolean) => { visual.asciiEnabled = !on; },
-    /** 验证用：场景累计时钟（暂停时应冻结） */
     clock: () => anim.time,
-    /** 验证用：点击当前活动流星的头部（触发 METEOR COLLAPSE） */
+    /** 验证用：按固定步长推进场景时间 */
+    advance: (seconds: number) => {
+      const steps = Math.max(1, Math.round(seconds / 0.05));
+      for (let i = 0; i < steps; i++) {
+        anim.advance(0.05);
+        update(0.05, anim.time);
+      }
+      sm.render(ascii.material);
+    },
+    meteorInfo: () => meteors.active()?.info() ?? null,
+    raw: (on: boolean) => { visual.asciiEnabled = !on; },
+    countDust: () => {
+      // 读取几何顶点数（验证月尘上限）
+      return (sm.overlayScene.children.find((o) => (o as THREE.Points).geometry?.getAttribute('aGlyph') && (o as THREE.Points).geometry.getAttribute('aColor')) as THREE.Points | undefined)?.geometry?.getAttribute('position')?.count ?? -1;
+    },
     clickMeteor: async () => {
       const m = meteors.active();
       if (!m) return false;
@@ -78,28 +103,28 @@ function boot(): void {
       const x = uv.x * window.innerWidth;
       const y = (1 - uv.y) * window.innerHeight;
       const el = sm.renderer.domElement;
-      const target = el as unknown as { setPointerCapture?: (id: number) => void };
       for (const type of ['pointerdown', 'pointerup']) {
         el.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0 }));
       }
-      void target;
       return true;
     },
   };
+  void halo;
+  void CONE;
 
   events.on('charset:change', () => dust.rebuildGlyphs(ascii.mapper));
   events.on('meteor:collapse', () => {
-    anomaly.resonance(2.2);
-    hud.toast('AN EVENT HAS BEEN RECORDED.');
+    anomaly.resonance(RESONANCE_SECONDS);
+    hud.toast('toast.event');
   });
   events.on('moon:pulse', () => dust.burst());
 
   sm.renderer.domElement.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
-    hud.toast('RENDERER CONTEXT LOST — SWITCHING TO FALLBACK.');
+    hud.toast('toast.context');
     setTimeout(() => {
       anim.stop();
-      [stars, nebula, moon, dust, anomaly, meteors].forEach((o) => o.dispose());
+      [halo, stars, nebula, moon, dust, anomaly, meteors].forEach((o) => o.dispose());
       sm.dispose();
       stage.remove();
       showFallback();
@@ -108,11 +133,9 @@ function boot(): void {
 
   // ---- 揭幕 ----
   let introStart = -1;
-  const INTRO_DONE = 6;
-  void INTRO_DONE;
   runLoaderSequence(() => {
     stage.classList.add('on');
-    introStart = 0; // 在第一帧设为 clock
+    introStart = 0;
     anim.start();
   });
 
@@ -121,12 +144,16 @@ function boot(): void {
   let lastProx = 0;
   const moonUV = new THREE.Vector2();
   const push = new THREE.Vector3();
+  const rayDir3 = new THREE.Vector3();
+  const meteorOffUV = new THREE.Vector2(-10, -10);
+  let lastRes = 0;
 
-  anim.add((dt, t) => {
+  const update = (dt: number, t: number) => {
     if (introStart < 0) introStart = t;
     const introT = t - introStart;
 
     interaction.tick(dt);
+    halo.tick(t, introT);
     stars.tick(t, interaction.parallax, introT);
     nebula.tick(t, interaction.parallax, introT);
     anomaly.tick(dt, t, introT);
@@ -136,70 +163,74 @@ function boot(): void {
     const m = meteors.tick(introT > 3, dt, t, anomaly.center, anomaly.radius, moonUV, moonRSq, introT);
     if (m.proximity > 0) {
       interaction.noteMeteorProximity(m.proximity, 1.5);
-      if (m.proximity > 0.5 && lastProx <= 0.5) anomaly.resonance(1.5);
     } else if (lastProx > 0) {
       interaction.noteMeteorProximity(0);
     }
     lastProx = m.proximity;
     push.copy(m.push);
 
-    const beamDir = anomaly.center.clone().sub(moon.center).normalize();
-    moon.tick(dt, beamDir, anomaly.beamLevel, introT);
+    // 月球：共振彩光射线（世界系）+ 命中区域晕染
+    const conePxWorld = (CONE.px / Math.max(1, window.innerHeight)) * sm.viewH;
+    moon.setRay(anomaly.center, anomaly.angle, ascii.coneSpread, conePxWorld, anomaly.resLevel);
+    // 朝向裂隙的亮度加成：仅在共振时
+    rayDir3.copy(anomaly.center).sub(moon.center).normalize();
+    moon.tick(dt, rayDir3, anomaly.resLevel, introT);
     dust.tick(t, dt, interaction.parallax, push, introT);
 
-    // 后处理帧态
+    // 后处理帧态：光锥顶点 = 裂隙中心，方向 = 裂隙角
     ascii.update(t, {
       anomalyUV: anomaly.uv,
       anomalyRadiusSq: anomaly.radiusSq,
       anomalyAngle: anomaly.angle,
       anomalyState: anomaly.state,
-      beamA: anomaly.uv,
-      beamB: moonUV,
-      beamWidth: anomaly.beamWidthSq,
-      beamLevel: anomaly.beamLevel,
-      meteorUV: meteors.active()?.headUV ?? new THREE.Vector2(-10, -10),
+      resLevel: anomaly.resLevel,
+      meteorUV: meteors.active()?.headUV ?? meteorOffUV,
       meteorIntensity: m.moonDisturb,
       intro: THREE.MathUtils.clamp(introT / 2.5, 0, 1),
     });
-
-    sm.render(ascii.material);
 
     // HUD 节流刷新
     hudAccum += dt;
     if (hudAccum > 0.5) {
       hudAccum = 0;
-      hud.refresh(anim.fps, lightPhase(anomaly.beamLevel, visual.dispersion, anomaly.label === 'RESONANCE'), anomaly.beamLevel);
+      const rising = anomaly.resLevel >= lastRes - 1e-4;
+      lastRes = anomaly.resLevel;
+      hud.refresh(anim.fps, lightPhase(anomaly.resLevel, visual.dispersion, rising), anomaly.resLevel);
       panel.tick();
     }
+  };
+
+  // 渲染循环：场景更新 + 渲染
+  anim.add((dt, t) => {
+    update(dt, t);
+    sm.render(ascii.material);
   });
 
   // ---- 尺寸变化 ----
   let resizeTimer = 0;
-  window.addEventListener('resize', () => {
+  const onResize = (): void => {
     sm.resize();
     moon.layout();
     anomaly.layout();
+    halo.layout();
     clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(() => {
       stars.rebuild();
       nebula.rebuild();
     }, 250) as unknown as number;
     events.emit('resize');
-  });
+  };
+  window.addEventListener('resize', onResize);
 
   // 清理（页面隐藏时暂停已由 AnimationManager 处理）
   window.addEventListener('pagehide', () => {
     anim.stop();
-    [stars, nebula, moon, dust, anomaly, meteors].forEach((o) => o.dispose());
+    [halo, stars, nebula, moon, dust, anomaly, meteors].forEach((o) => o.dispose());
     sm.dispose();
   });
-
-  void COLORS;
-  void ENV;
-  void visual;
 }
 
-/** 启动序列：逐行显示 [OK]，随后 OPTICAL SYSTEM READY. */
+/** 启动序列：逐行显示 [OK]，随后系统就绪。 */
 function runLoaderSequence(onDone: () => void): void {
   const loader = document.getElementById('loader') as HTMLElement;
   const lines = Array.from(loader.querySelectorAll('.loader-line')) as HTMLElement[];

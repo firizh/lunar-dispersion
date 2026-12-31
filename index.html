@@ -3,8 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="description" content="LUNAR DISPERSION — an interactive study of light & cosmos" />
+    <meta name="description" content="LUNAR DISPERSION — 一项关于光与宇宙的交互研究 / an interactive study of light & cosmos" />
     <title>LUNAR DISPERSION</title>
+    <!-- Noto Sans SC：中文界面字体（离线时回退系统等宽/无衬线字体） -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="./src/styles/main.css" />
   </head>
   <body>
@@ -12,18 +19,21 @@
       <!-- WebGL 画布由 SceneManager 注入 -->
       <div id="stage"></div>
 
-      <!-- 实验启动加载层 -->
+      <!-- 实验启动加载层（高透明毛玻璃；默认中文，由 I18N 实时切换） -->
       <div id="loader" aria-live="polite">
-        <div class="loader-inner">
+        <div class="loader-inner glass">
           <div class="loader-title">LUNAR DISPERSION</div>
-          <div class="loader-sub">AN INTERACTIVE STUDY OF LIGHT &amp; COSMOS</div>
-          <div class="loader-lines">
-            <div class="loader-line" data-line="0">INITIALIZING OBSERVATORY<span class="ok"></span></div>
-            <div class="loader-line" data-line="1">LOADING STAR FIELD<span class="ok"></span></div>
-            <div class="loader-line" data-line="2">CALIBRATING ANOMALY<span class="ok"></span></div>
-            <div class="loader-line" data-line="3">GENERATING ASCII MATRIX<span class="ok"></span></div>
+          <div class="loader-sub">
+            <span data-i18n="app.subtitle.a">一项关于光与宇宙的</span><br />
+            <span data-i18n="app.subtitle.b">交互研究</span>
           </div>
-          <div class="loader-ready" data-line="4">OPTICAL SYSTEM READY.</div>
+          <div class="loader-lines">
+            <div class="loader-line" data-line="0"><span data-i18n="loader.init">正在初始化观测站</span><span class="ok"></span></div>
+            <div class="loader-line" data-line="1"><span data-i18n="loader.stars">正在加载星场</span><span class="ok"></span></div>
+            <div class="loader-line" data-line="2"><span data-i18n="loader.anomaly">正在校准空间裂隙</span><span class="ok"></span></div>
+            <div class="loader-line" data-line="3"><span data-i18n="loader.ascii">正在生成 ASCII 矩阵</span><span class="ok"></span></div>
+          </div>
+          <div class="loader-ready" data-line="4" data-i18n="loader.ready">光学系统就绪。</div>
         </div>
       </div>
 

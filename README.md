@@ -46,15 +46,17 @@ lunar-dispersion/
 │   │   ├── distortion.ts       # 引力透镜（局部 UV）
 │   │   ├── dispersion.ts       # R/G/B 通道 → 字符颜色映射
 │   │   ├── moon.ts             # 程序化月面（噪声 + 沃罗诺伊陨石坑）
-│   │   ├── atmosphere.ts       # 星点 / 星云 / 月尘 / 辉光点 / 裂隙边缘 / 光束
+│   │   ├── atmosphere.ts       # 星点 / 双层星云 / 背景光晕 / 月尘 / 辉光点 / 顶点圆环 / 裂隙边缘
 │   │   └── noise.ts
 │   ├── scenes/
 │   │   ├── StarField.ts        # 三层深度星点（含星团聚簇）
-│   │   ├── Nebula.ts           # GPU 粒子星云（左上偏置）
-│   │   ├── Moon.ts             # 月球（LUNAR MATRIX 灰度基底）
-│   │   ├── LunarDust.ts        # 月缘脱落的字符颗粒
-│   │   ├── SpatialAnomaly.ts   # 空间裂隙：破碎三角 · 状态机 · 拖拽 · 边缘高光
+│   │   ├── Nebula.ts           # 双层 GPU 粒子星云：固定层 + 流动层（视口外回卷）
+│   │   ├── BackgroundHalo.ts   # 背景左上角多色呼吸光晕
+│   │   ├── Moon.ts             # 月球（LUNAR MATRIX 灰度基底 + 射线命中晕染）
+│   │   ├── LunarDust.ts        # 月缘脱落的字符颗粒（三色 + 微晕）
+│   │   ├── SpatialAnomaly.ts   # 空间裂隙：破碎三角 · 状态机 · 平移/顶点旋转 · 边缘高光 · 圆环提示
 │   │   └── Meteor.ts           # 流星 + 流星调度 + METEOR COLLAPSE
+│   ├── i18n.ts                 # 集中式中英双语字典
 │   ├── ui/ HUD.ts · ControlPanel.ts
 │   └── styles/main.css
 ├── verify/                      # 无头浏览器验证脚本与截图（开发用，不参与构建）
@@ -76,7 +78,8 @@ lunar-dispersion/
 | 操作 | 效果 |
 | --- | --- |
 | 鼠标移动 | 星云 / 星点阻尼视差；靠近裂隙 → ACTIVE 显现 |
-| 按住拖动裂隙 | 改变位置与方向（PRISM ANGLE 同步），松手后带惯性 |
+| 按住拖动裂隙内部 | 平移裂隙位置，松手后带惯性 |
+| 按住裂隙顶点 | 绕中心自由旋转三棱镜，实时改变共振彩光的发射方向；悬停/拖动时顶点处显示彩色圆环，光标 grab / grabbing |
 | 点击月球 | 柔和的月面环形脉冲，月尘短暂外扩 |
 | 点击流星 | **METEOR COLLAPSE**：定格 → 颗粒汇聚裂隙 → RESONANCE → 散开；显示 `AN EVENT HAS BEEN RECORDED.` |
 | 滚轮 | 平滑缩放观察尺度 |
@@ -89,22 +92,42 @@ lunar-dispersion/
 
 快捷键在 `<input>/<select>` 聚焦时不触发（ESC 除外），避免与浏览器默认行为冲突。
 
-## OPTICAL CONSOLE（所有调节项真实生效）
+## OPTICAL CONSOLE（所有调节项真实生效 · 中英双语）
 
-- **PRISM ANGLE** 裂隙旋转（与拖拽双向同步）
-- **DISPERSION** RGB 通道分离强度
+- **DISPERSION** 共振光锥半宽与 RGB 重影强度（半宽 = along × (0.14 + dispersion × 0.24) + 24px）
 - **LIGHT INTENSITY** 光谱照射亮度
 - **METEOR FREQUENCY** 流星出现频率（基础间隔 12–25s ÷ 倍率）
 - **ASCII CHARACTER SET** CLASSIC / DENSE / MINIMAL / GLYPH
 - **ASCII DENSITY** 字符矩阵密度
-- **VISUAL MODE** MONO（全灰度）/ SPECTRUM（默认：仅被照射字符染色）/ DENSITY（亮度色带）
+- **VISUAL MODE** MONO（全灰度）/ SPECTRUM（默认：仅共振光锥内字符被染色）
 - **ADVANCED** STARFIELD SPEED · DISTORTION STRENGTH
-- **SPAWN METEOR** 立即生成 · **RESET (R)**
+- **SPAWN METEOR** 立即生成 · **TRIGGER RESONANCE** 激发共振 4.6s · **RESET (R)**
+- 右上角 **EN / 中文** 按钮：全界面实时切换（副标题、遥测、快捷键提示、控制台、Toast、降级提示）
+
+> PRISM ANGLE 滑块已移除：裂隙角度只由「按住顶点拖拽」驱动。
+
+## 光照与共振（v1.1）
+
+- 可见的扇形色散光束已隐藏，只保留内部光学计算；没有手动"字符染色"色板。
+- 月球未受光照的 ASCII 字符始终是纯净黑白灰。
+- 彩光只在三棱镜处于 **RESONANCE**（激发共振按钮 / 点击流星，持续 4.6s）时发出：
+  逐字符与不可见方向性光锥求交，只有落入光锥的字符被 **蓝 / 青 / 翠绿 / 金 / 珊瑚粉 / 紫** 六色硬分带染亮
+  （`lerp(银灰, 色, pow(s, 0.55))` 保证饱和不发灰）并产生 RGB 色差重影；月面暗色遮罩内同步铺设克制的命中晕染。
+- 休眠 / 活跃态下共振强度平滑归零，月面自然恢复黑白灰。
 
 ## 显现状态与光照状态
 
-- 裂隙：`DORMANT`（几乎不可见，偶发边缘闪烁）→ `ACTIVE`（靠近 / 流星接近）→ `RESONANCE`（流星穿越 / 彩蛋：三顶点高光、色散增强），全部缓动过渡。
-- 光照：`WHITE → REFRACTION → ILLUMINATION → DISPERSION → RESTORATION`，由光束强度派生，离开后字符自然恢复黑白灰。
+- 裂隙：`DORMANT`（几乎不可见，偶发边缘闪烁）→ `ACTIVE`（靠近 / 流星接近）→ `RESONANCE`（流星穿越 / 彩蛋 / 激发共振按钮：三顶点高光、彩光发射），全部缓动过渡。
+- 光照：`WHITE → REFRACTION → ILLUMINATION → DISPERSION → RESTORATION`，由共振强度派生，离开后字符自然恢复黑白灰。
+
+## v1.1 增量升级（2027-01-01）
+
+- **月尘 LUNAR DUST**：上限桌面 128 / 移动 72；字符 10.5–16.7px；字符池加入 ×、˙；逸散弧度与漂浮速度略增；银白 / 青蓝 / 翠绿三色 + 发光微晕（着色器高斯光环，等效 shadowBlur≈7）。
+- **双层星云**：固定层 `staticNebula`（桌面 2800 / 移动 1300，锚定不动，微弱视差 + 低频呼吸）与流动层 `nebula`（1200 / 580，连续卷流漂移，循环边界 -0.26..1.26，仅在超出显示范围后淡出回卷，屏幕内部永不消失）；色板扩充青绿 / 靛蓝 / 灰紫 / 翠绿 / 玫瑰洋红 / 暖金微尘；背景 Shader 左上角多色呼吸光晕。
+- **流星**：贝塞尔起终点延伸到视口外；仅在进度 ≥ 1.38 或「头部超出画面 180px 且尾迹末端完全越界」时移除。
+- **UI**：加载框 / 右上角按钮 / 光学控制台 / 快捷键栏 / Toast 统一高透明毛玻璃（底色 0.14、blur 24px saturate 152%、高光描边 0.13）；遥测区纯净无框；副标题深色文字阴影。
+- **双语**：Noto Sans SC + 集中式 I18N 字典，默认中文，右上角实时切换。
+- **共振彩光**：见上节；**顶点旋转**：按住任一顶点（28px 命中）绕中心旋转，移除 PRISM ANGLE 滑块。
 
 ## 性能与适配
 

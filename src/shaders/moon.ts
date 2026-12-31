@@ -10,9 +10,11 @@ export const MOON_VERT = /* glsl */ `
 varying vec3 vObjPos;
 varying vec3 vNormalW;
 varying vec3 vViewDir;
+varying vec3 vWorldPos;
 void main() {
   vObjPos = normalize(position);
   vNormalW = normalize(normalMatrix * normal);
+  vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   vViewDir = normalize(-mv.xyz);
   gl_Position = projectionMatrix * mv;
@@ -24,14 +26,22 @@ precision highp float;
 varying vec3 vObjPos;
 varying vec3 vNormalW;
 varying vec3 vViewDir;
+varying vec3 vWorldPos;
 
 uniform float uTime;
 uniform float uIntro;
 uniform vec3 uBeamDir;   // 世界系：指向空间裂隙
-uniform float uBeamLevel;
+uniform float uBeamLevel; // 兼容保留（= 共振强度）
 uniform vec3 uPulseDir;  // 点击方向（物体空间）
 uniform float uPulseTime; // 点击后经过秒数；<0 表示无
 uniform mat4 uModel;     // 世界矩阵（随自转）
+
+// 不可见方向性彩光射线（共振态）：在月面暗色遮罩内的命中区域铺设克制的彩光晕染
+uniform vec3 uRayOrigin;   // 世界系（裂隙中心）
+uniform vec2 uRayDir;      // 发射方向（单位向量）
+uniform float uConeSpread; // 半宽 = along * uConeSpread + uConePx
+uniform float uConePx;     // 世界单位
+uniform float uResLevel;
 
 ${NOISE_GLSL}
 
@@ -91,6 +101,16 @@ void main() {
   // 光谱照射：朝向裂隙的区域亮度加成（颜色由后处理的字符染色承担）
   float spec = pow(max(dot(n, uBeamDir), 0.0), 3.0) * uBeamLevel;
   lum += spec * 0.3;
+
+  // 共振彩光射线命中区域：克制的晕染（逐片元与光锥求交）
+  if (uResLevel > 0.001) {
+    vec2 rd = vWorldPos.xy - uRayOrigin.xy;
+    float along = dot(rd, uRayDir);
+    float halfW = max(along, 0.0) * uConeSpread + uConePx;
+    float lat = abs(dot(rd, vec2(-uRayDir.y, uRayDir.x)));
+    float hit = uResLevel * step(0.0, along) * (1.0 - smoothstep(0.6, 1.0, lat / halfW));
+    lum += hit * 0.12;
+  }
 
   // 点击脉冲：从点击点扩散的环形波
   if (uPulseTime > 0.0 && uPulseTime < 2.2) {

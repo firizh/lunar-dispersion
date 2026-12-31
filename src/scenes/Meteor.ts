@@ -103,6 +103,8 @@ export class Meteor {
   private trailFrac = 0.14;
   private collapseT = 0;
   private proximity = 0;
+  /** 轨迹进度（可超过 1，直到 1.38 才销毁） */
+  private x = 0;
 
   headWorld = new THREE.Vector3();
   headUV = new THREE.Vector2(-10, -10);
@@ -175,13 +177,38 @@ export class Meteor {
     return this.state !== 'idle';
   }
 
-  /** 随机弧形轨迹：从左/上边缘入场，横跨中央区域 */
+  /** 只读状态（验证用）：轨迹进度 / 尾迹长度 / 头部位置与画面边界 */
+  info(): Record<string, unknown> {
+    const margin = (180 / Math.max(1, window.innerHeight)) * this.sm.viewH;
+    return {
+      state: this.state,
+      progress: +this.x.toFixed(3),
+      trailFrac: +this.trailFrac.toFixed(3),
+      head: [Math.round(this.headWorld.x), Math.round(this.headWorld.y)],
+      half: [Math.round(this.sm.viewW / 2), Math.round(this.sm.viewH / 2)],
+      margin: Math.round(margin),
+      p0: [Math.round(this.path.p0.x), Math.round(this.path.p0.y)],
+      p2: [Math.round(this.path.p2.x), Math.round(this.path.p2.y)],
+    };
+  }
+
+  /**
+   * 随机弧形轨迹：起点 p0 与终点 p2 延伸到视口之外，入场/离场均不可见
+   */
   spawn(t: number, colorGold: boolean): void {
     const W = this.sm.viewW;
     const H = this.sm.viewH;
     const up = Math.random() < 0.5;
-    const p0 = new THREE.Vector3((-0.55 + Math.random() * 0.3) * W, (up ? 0.05 : -0.4) + Math.random() * 0.3 * H, 0.9);
-    const p2 = new THREE.Vector3((0.45 + Math.random() * 0.4) * W, (up ? -0.35 : 0.05) + Math.random() * 0.35 * H, 0.9);
+    const p0 = new THREE.Vector3(
+      (-0.82 + Math.random() * 0.22) * W,
+      ((up ? 0.08 : -0.45) + Math.random() * 0.3) * H,
+      0.9
+    );
+    const p2 = new THREE.Vector3(
+      (1.22 + Math.random() * 0.2) * W,
+      ((up ? -0.42 : 0.08) + Math.random() * 0.32) * H,
+      0.9
+    );
     const mid = p0.clone().add(p2).multiplyScalar(0.5);
     const dirv = p2.clone().sub(p0).normalize();
     const perp = new THREE.Vector3(-dirv.y, dirv.x, 0);
@@ -237,14 +264,16 @@ export class Meteor {
 
     if (this.state === 'flying') {
       this.elapsed += dt;
-      const x = Math.min(this.elapsed / this.duration, 1);
-      const s = 1 - Math.pow(1 - x, 1.15); // 轻微减速
+      this.x = this.elapsed / this.duration;
+      const s = 1 - Math.pow(1 - Math.min(this.x, 1), 1.15); // 轻微减速
       for (const m of this.mats) m.uniforms.uS.value = s;
-      if (x >= 1) this.deactivate();
     } else {
       this.collapseT += dt / 1.4;
       for (const m of this.mats) m.uniforms.uCollapse.value = Math.min(this.collapseT, 1);
-      if (this.collapseT >= 1.2) this.deactivate();
+      if (this.collapseT >= 1.2) {
+        this.deactivate();
+        return { moonDisturb: 0, proximity: 0, push: new THREE.Vector3() };
+      }
     }
 
     // 头部世界坐标
@@ -256,6 +285,19 @@ export class Meteor {
       .addScaledVector(p1, 2 * xh * sHead)
       .addScaledVector(p2, sHead * sHead);
     this.headUV = this.sm.worldToUV(this.headWorld);
+
+    // 销毁条件：进度 ≥ 1.38，或头部超出画面 180px 且尾迹已基本越界（末端完全离开轨迹终点）
+    if (this.state === 'flying') {
+      const margin = (180 / Math.max(1, window.innerHeight)) * this.sm.viewH;
+      const headOut =
+        Math.abs(this.headWorld.x) > this.sm.viewW / 2 + margin ||
+        Math.abs(this.headWorld.y) > this.sm.viewH / 2 + margin;
+      const tailPassed = this.x - this.trailFrac >= 1.0;
+      if (this.x >= 1.38 || (headOut && tailPassed)) {
+        this.deactivate();
+        return { moonDisturb: 0, proximity: 0, push: new THREE.Vector3() };
+      }
+    }
 
     const posAttr = this.head.geometry.getAttribute('position') as THREE.BufferAttribute;
     posAttr.setXYZ(0, this.headWorld.x, this.headWorld.y, this.headWorld.z);

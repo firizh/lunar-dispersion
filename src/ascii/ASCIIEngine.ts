@@ -2,19 +2,17 @@ import * as THREE from 'three';
 import { ASCII_VERT, ASCII_FRAG } from '../shaders/ascii';
 import { CharacterMapper } from './CharacterMapper';
 import { modeToUniform } from './SpectrumMapper';
-import { COLORS, visual, QUALITY } from '../config/visualConfig';
+import { COLORS, visual, QUALITY, CONE } from '../config/visualConfig';
 import type { SceneManager } from '../core/SceneManager';
 
-/** 每帧由 main 注入的帧态（UV 均为 0..1，半径为 aspect 修正单位） */
+/** 每帧由 main 注入的帧态（UV 为 0..1；半径/半宽为 aspect 修正单位） */
 export interface FrameState {
   anomalyUV: THREE.Vector2;
   anomalyRadiusSq: number;
   anomalyAngle: number;
   anomalyState: number;
-  beamA: THREE.Vector2;
-  beamB: THREE.Vector2;
-  beamWidth: number;
-  beamLevel: number;
+  /** 共振态强度 0..1：仅 RESONANCE 时 > 0，驱动不可见光锥的逐字符染色 */
+  resLevel: number;
   meteorUV: THREE.Vector2;
   meteorIntensity: number;
   intro: number;
@@ -23,7 +21,7 @@ export interface FrameState {
 /**
  * ASCIIEngine — 全屏 ASCII 后处理
  * 由 SceneManager.postQuad 使用；把场景渲染目标重采样为字符矩阵，
- * 并在此施加裂隙扭曲、色散、光束染色与流星扰动。
+ * 并在此施加裂隙扭曲、边缘色差、共振光锥染色与流星扰动。
  */
 export class ASCIIEngine {
   material: THREE.ShaderMaterial;
@@ -56,15 +54,18 @@ export class ASCIIEngine {
         uAnomalyR: { value: 0.13 },
         uAnomalyAngle: { value: 0 },
         uAnomalyState: { value: 0 },
-        uBeamA: { value: new THREE.Vector2() },
-        uBeamB: { value: new THREE.Vector2() },
-        uBeamW: { value: 0.05 },
-        uBeamLevel: { value: 0 },
-        uIntensity: { value: 1 },
+        uResLevel: { value: 0 },
+        uConeSpread: { value: CONE.spreadBase },
+        uConePx: { value: 24 / 900 },
         uMeteor: { value: new THREE.Vector2(-10, -10) },
         uMeteorInt: { value: 0 },
       },
     });
+  }
+
+  /** 光锥半宽参数（sq 单位）：along * (0.14 + dispersion * 0.24) + 24px */
+  get coneSpread(): number {
+    return CONE.spreadBase + visual.dispersion * CONE.spreadDisp;
   }
 
   /** 每帧同步所有视觉参数 → uniforms */
@@ -96,16 +97,14 @@ export class ASCIIEngine {
     u.uIntro.value = st.intro;
     u.uDispersion.value = visual.dispersion;
     u.uDistortion.value = visual.distortionStrength;
-    u.uIntensity.value = visual.lightIntensity;
 
     u.uAnomaly.value.copy(st.anomalyUV);
     u.uAnomalyR.value = st.anomalyRadiusSq;
     u.uAnomalyAngle.value = st.anomalyAngle;
     u.uAnomalyState.value = st.anomalyState;
-    u.uBeamA.value.copy(st.beamA);
-    u.uBeamB.value.copy(st.beamB);
-    u.uBeamW.value = st.beamWidth;
-    u.uBeamLevel.value = st.beamLevel;
+    u.uResLevel.value = st.resLevel;
+    u.uConeSpread.value = this.coneSpread;
+    u.uConePx.value = CONE.px / this.sizeBuf.y; // 24px → sq 单位
     u.uMeteor.value.copy(st.meteorUV);
     u.uMeteorInt.value = st.meteorIntensity;
   }

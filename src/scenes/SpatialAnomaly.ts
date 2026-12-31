@@ -1,12 +1,16 @@
 import * as THREE from 'three';
-import { ANOMALY_VERT, ANOMALY_FRAG, GLOW_VERT, GLOW_FRAG, BEAM_VERT, BEAM_FRAG } from '../shaders/atmosphere';
-import { LAYOUT, COLORS, visual } from '../config/visualConfig';
+import { ANOMALY_VERT, ANOMALY_FRAG, GLOW_VERT, GLOW_FRAG, RING_VERT, RING_FRAG } from '../shaders/atmosphere';
+import { LAYOUT, visual } from '../config/visualConfig';
 import { events } from '../core/EventManager';
 import type { SceneManager } from '../core/SceneManager';
 
 const VERTEX_ANGLES = [Math.PI / 2, Math.PI / 2 + (2 * Math.PI) / 3, Math.PI / 2 + (4 * Math.PI) / 3];
 const EDGE_COLORS = ['#54c8ff', '#45d6a0', '#a88aff'];
 const VERTEX_BRIGHT = [0.85, 0.5, 0.68];
+/** 顶点命中范围（CSS px） */
+export const VERTEX_HIT_PX = 28;
+/** 默认旋转角：射线穿过月球中心（约 -52°），共振彩光默认完整命中月面 */
+export const DEFAULT_ANGLE = -0.9;
 
 /** 破碎边缘：每条边的子段参数区间（含随机断裂与错位） */
 function buildBrokenEdges(): { positions: number[]; edges: number[]; perps: number[] } {
@@ -18,10 +22,8 @@ function buildBrokenEdges(): { positions: number[]; edges: number[]; perps: numb
     const a = V[e];
     const b = V[(e + 1) % 3];
     const dir = b.clone().sub(a);
-    const len = dir.length();
     const n = dir.clone().normalize();
     const perp = new THREE.Vector2(-n.y, n.x);
-    // 不完全连续：随机 4–5 个子段
     let u = 0.02 + Math.random() * 0.05;
     while (u < 0.95) {
       const segLen = 0.12 + Math.random() * 0.2;
@@ -38,10 +40,13 @@ function buildBrokenEdges(): { positions: number[]; edges: number[]; perps: numb
   return { positions, edges, perps };
 }
 
+export type DragMode = 'none' | 'move' | 'rotate';
+
 /**
  * SpatialAnomaly — 空间裂隙
- * 破碎三角形边界 + 三种显现状态（DORMANT / ACTIVE / RESONANCE）+ 拖拽 + 折射光束。
- * 内部扭曲与色散在 ASCII 后处理里完成；本类负责几何、状态机与屏幕坐标同步。
+ * 破碎三角形边界 + 三种显现状态（DORMANT / ACTIVE / RESONANCE）+ 位置拖拽 + 顶点旋转。
+ * 可见的扇形光束已隐藏：共振态只向不可见方向性光锥（由 angle 决定）输出内部光学量。
+ * 内部扭曲与逐字符染色在 ASCII 后处理里完成。
  */
 export class SpatialAnomaly {
   readonly group = new THREE.Group();
@@ -49,8 +54,8 @@ export class SpatialAnomaly {
   private lineMat: THREE.ShaderMaterial;
   private verts: THREE.Points;
   private vertMat: THREE.ShaderMaterial;
-  private beam: THREE.Mesh;
-  private beamMat: THREE.ShaderMaterial;
+  private rings: THREE.Points;
+  private ringMat: THREE.ShaderMaterial;
 
   /** 显现状态（浮点 0..2，缓动） */
   state = 0;
@@ -58,15 +63,22 @@ export class SpatialAnomaly {
   private hover = false;
   private meteorNear = false;
 
-  /** 旋转角（弧度），同时驱动拖拽、PRISM ANGLE 滑块与后处理扭曲 */
-  angle = 0;
+  /** 旋转角（弧度）：由按住顶点拖拽驱动，同时决定共振彩光的发射方向 */
+  angle = DEFAULT_ANGLE;
 
-  beamLevel = 0;
+  /** 共振态强度 0..1（仅 RESONANCE 时升起，其余状态平滑归零） */
+  resLevel = 0;
 
   // 拖拽
   dragging = false;
+  dragMode: DragMode = 'none';
+  private rotateIndex = -1;
+  private grabOffset = 0;
   private vel = new THREE.Vector2();
   private lastPointer = new THREE.Vector3();
+
+  // 悬停 / 拖动中的顶点（圆环提示）
+  hintVertex = -1;
 
   // 边缘高光调度
   private glow = [0, 0, 0];
@@ -74,7 +86,9 @@ export class SpatialAnomaly {
   private pulseStart = 0;
   private nextPulse = 2;
 
+  private clock = 0;
   private lastLabel = '';
+  private vWorld = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 
   constructor(private sm: SceneManager) {
     const { positions, edges, perps } = buildBrokenEdges();
@@ -103,7 +117,7 @@ export class SpatialAnomaly {
     this.lines = new THREE.LineSegments(geo, this.lineMat);
     this.lines.frustumCulled = false;
 
-    // 三个顶点：亮度不同
+    // 三个顶点辉光：亮度不同
     const vp = new Float32Array(9);
     const vsize = new Float32Array(3);
     const vb = new Float32Array(3);
@@ -127,29 +141,40 @@ export class SpatialAnomaly {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      uniforms: { uPixelRatio: { value: 1 }, uScale: { value: 0.15 } },
+      uniforms: { uPixelRatio: { value: 1 } },
     });
     this.verts = new THREE.Points(vgeo, this.vertMat);
     this.verts.frustumCulled = false;
-    // 顶点辉光尺寸不随 group 缩放（gl_PointSize 不受 scale 影响），用 uPixelRatio 间接控制
 
     this.group.add(this.lines);
     this.group.add(this.verts);
     this.sm.overlayScene.add(this.group);
 
-    // 折射光束（叠加层，四边形，JS 每帧摆放）
-    this.beamMat = new THREE.ShaderMaterial({
-      vertexShader: BEAM_VERT,
-      fragmentShader: BEAM_FRAG,
+    // 顶点圆环提示（世界坐标，不在 group 内）
+    const rp = new Float32Array(9);
+    const rb = new Float32Array([0, 0, 0]);
+    const rc = new Float32Array(9);
+    for (let i = 0; i < 3; i++) {
+      const c = new THREE.Color(EDGE_COLORS[i]);
+      rc[i * 3] = c.r; rc[i * 3 + 1] = c.g; rc[i * 3 + 2] = c.b;
+    }
+    const rgeo = new THREE.BufferGeometry();
+    rgeo.setAttribute('position', new THREE.BufferAttribute(rp, 3));
+    rgeo.setAttribute('aBright', new THREE.BufferAttribute(rb, 1));
+    rgeo.setAttribute('aColor', new THREE.BufferAttribute(rc, 3));
+    this.ringMat = new THREE.ShaderMaterial({
+      vertexShader: RING_VERT,
+      fragmentShader: RING_FRAG,
       transparent: true,
       depthWrite: false,
+      depthTest: false,
       blending: THREE.AdditiveBlending,
-      uniforms: { uLevel: { value: 0 }, uTime: { value: 0 }, uIntensity: { value: 1 } },
-      side: THREE.DoubleSide,
+      uniforms: { uPixelRatio: { value: 1 } },
     });
-    this.beam = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.beamMat);
-    this.beam.frustumCulled = false;
-    this.sm.overlayScene.add(this.beam);
+    this.rings = new THREE.Points(rgeo, this.ringMat);
+    this.rings.frustumCulled = false;
+    this.rings.visible = false;
+    this.sm.overlayScene.add(this.rings);
 
     this.layout();
   }
@@ -162,13 +187,12 @@ export class SpatialAnomaly {
     return this.sm.worldToUV(this.group.position);
   }
 
-  get radiusSq(): number {
-    return this.radius / this.sm.viewH;
+  get radius(): number {
+    return LAYOUT.anomaly.radius * this.sm.viewH;
   }
 
-  /** 裂隙到月球的光束 */
-  private beamWidthWorld(): number {
-    return this.radius * 0.42;
+  get radiusSq(): number {
+    return this.radius / this.sm.viewH;
   }
 
   /** 根据当前视口定位（中心 ≈ 50% X, 34% Y）；半径每帧由 viewH 派生 */
@@ -178,16 +202,14 @@ export class SpatialAnomaly {
     this.group.rotation.z = this.angle;
   }
 
-  get radius(): number {
-    return LAYOUT.anomaly.radius * this.sm.viewH;
-  }
-
   reset(): void {
     this.layout();
-    this.angle = 0;
+    this.angle = DEFAULT_ANGLE;
     this.vel.set(0, 0);
     this.dragging = false;
+    this.dragMode = 'none';
     this.resonanceUntil = -1;
+    this.hintVertex = -1;
   }
 
   // ---------------- 状态控制 ----------------
@@ -204,41 +226,112 @@ export class SpatialAnomaly {
     this.resonanceUntil = Math.max(this.resonanceUntil, this.clock + seconds);
   }
 
-  private clock = 0;
-
   get label(): string {
     return this.state < 0.5 ? 'DORMANT' : this.state < 1.5 ? 'ACTIVE' : 'RESONANCE';
   }
 
+  /** 当前是否处于激发共振 */
+  get inResonance(): boolean {
+    return this.resonanceUntil > this.clock;
+  }
+
+  // ---------------- 顶点 / 命中 ----------------
+  /** 第 i 个顶点的世界坐标 */
+  vertexWorld(i: number): THREE.Vector3 {
+    return this.vWorld[i];
+  }
+
+  private updateVertexWorld(): void {
+    const r = this.radius;
+    const c = Math.cos(this.angle), s = Math.sin(this.angle);
+    for (let i = 0; i < 3; i++) {
+      const ux = Math.cos(VERTEX_ANGLES[i]) * r;
+      const uy = Math.sin(VERTEX_ANGLES[i]) * r;
+      this.vWorld[i].set(
+        this.group.position.x + ux * c - uy * s,
+        this.group.position.y + ux * s + uy * c,
+        this.group.position.z
+      );
+    }
+  }
+
+  /** 命中半径（世界单位） */
+  get vertexHitRadius(): number {
+    return (VERTEX_HIT_PX / Math.max(1, window.innerHeight)) * this.sm.viewH;
+  }
+
+  /** 指针命中的顶点索引（28px），无则 -1 */
+  hitTestVertex(worldPoint: THREE.Vector3): number {
+    const rr = this.vertexHitRadius;
+    for (let i = 0; i < 3; i++) {
+      const dx = worldPoint.x - this.vWorld[i].x;
+      const dy = worldPoint.y - this.vWorld[i].y;
+      if (dx * dx + dy * dy < rr * rr) return i;
+    }
+    return -1;
+  }
+
+  /** 指针是否落在裂隙内部（用于 hover 与平移拖拽命中） */
+  hitTest(worldPoint: THREE.Vector3, margin = 1.25): boolean {
+    const d = worldPoint.distanceTo(this.group.position);
+    return d < this.radius * margin;
+  }
+
   // ---------------- 拖拽 ----------------
+  /** 按住内部：平移 */
   beginDrag(worldPoint: THREE.Vector3): void {
     this.dragging = true;
+    this.dragMode = 'move';
+    this.rotateIndex = -1;
     this.lastPointer.copy(worldPoint);
+    this.vel.set(0, 0);
+  }
+
+  /** 按住顶点：绕中心旋转，实时改变共振彩光的发射角度 */
+  beginRotate(worldPoint: THREE.Vector3, index: number): void {
+    this.dragging = true;
+    this.dragMode = 'rotate';
+    this.rotateIndex = index;
+    this.hintVertex = index;
+    const a = Math.atan2(worldPoint.y - this.group.position.y, worldPoint.x - this.group.position.x);
+    this.grabOffset = a - this.angle;
     this.vel.set(0, 0);
   }
 
   dragTo(worldPoint: THREE.Vector3): void {
     if (!this.dragging) return;
+    if (this.dragMode === 'rotate') {
+      const a = Math.atan2(worldPoint.y - this.group.position.y, worldPoint.x - this.group.position.x);
+      // 最短路径角度插值，避免 ±π 处跳变
+      const target = a - this.grabOffset;
+      let diff = target - this.angle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.angle += diff;
+      return;
+    }
     const dx = worldPoint.x - this.lastPointer.x;
     const dy = worldPoint.y - this.lastPointer.y;
     this.vel.set(dx, dy);
     this.group.position.x += dx;
     this.group.position.y += dy;
-    this.angle += dx * 0.004; // 拖动改变方向
-    const deg = ((this.angle * 180) / Math.PI) % 360;
-    visual.prismAngle = deg < 0 ? deg + 360 : deg;
-    events.emit('anomaly:angle', visual.prismAngle);
     this.lastPointer.copy(worldPoint);
   }
 
   endDrag(): void {
     this.dragging = false;
+    this.dragMode = 'none';
+    this.rotateIndex = -1;
+    if (this.hintVertex >= 0 && !this.vertexHovered) this.hintVertex = -1;
   }
 
-  /** 指针是否落在裂隙附近（用于 hover 与拖拽命中） */
-  hitTest(worldPoint: THREE.Vector3, margin = 1.25): boolean {
-    const d = worldPoint.distanceTo(this.group.position);
-    return d < this.radius * margin;
+  private vertexHovered = false;
+
+  /** 由 InteractionManager 设置顶点悬停索引（-1 无） */
+  setVertexHover(index: number): void {
+    this.vertexHovered = index >= 0;
+    if (index >= 0) this.hintVertex = index;
+    else if (!this.dragging || this.dragMode !== 'rotate') this.hintVertex = -1;
   }
 
   // ---------------- 每帧 ----------------
@@ -248,7 +341,7 @@ export class SpatialAnomaly {
     u.uTime.value = t;
 
     // 状态缓动（禁止闪现）
-    const inRes = this.resonanceUntil > t;
+    const inRes = this.inResonance;
     const target = inRes ? 2 : this.hover || this.meteorNear ? 1 : 0;
     this.state += (target - this.state) * (1 - Math.exp(-dt * 2.2));
 
@@ -257,7 +350,6 @@ export class SpatialAnomaly {
       this.group.position.x += this.vel.x;
       this.group.position.y += this.vel.y;
       this.vel.multiplyScalar(Math.exp(-dt * 3.5));
-      // 边界约束（留在视口内）
       const m = this.radius * 0.8;
       const hw = this.sm.viewW / 2 - m;
       const hh = this.sm.viewH / 2 - m;
@@ -270,10 +362,9 @@ export class SpatialAnomaly {
         this.vel.y *= -0.4;
       }
     }
-    // 用户拖拽 / 滑块 → 旋转；PRISM ANGLE 滑块由 HUD 同步到此
-    if (!this.dragging) this.angle = (visual.prismAngle * Math.PI) / 180;
     this.group.rotation.z = this.angle;
     this.group.scale.setScalar(this.radius);
+    this.updateVertexWorld();
 
     // 边缘低频随机高光（同一时刻只有一条边脉冲）
     if (inRes) {
@@ -313,24 +404,22 @@ export class SpatialAnomaly {
     }
     vgeo.needsUpdate = true;
 
-    // 光束强度：随状态平滑
-    const beamTarget = THREE.MathUtils.smoothstep(this.state, 0.3, 1.2) * (inRes ? 1 : 0.8);
-    this.beamLevel += (beamTarget - this.beamLevel) * (1 - Math.exp(-dt * 2.5));
+    // 共振强度：仅 RESONANCE（state ≥ 1.5）时升起，其余状态平滑归零 → 月面恢复黑白灰
+    const resTarget = THREE.MathUtils.smoothstep(this.state, 1.35, 1.9) * (inRes ? 1 : 0.9);
+    this.resLevel += (resTarget - this.resLevel) * (1 - Math.exp(-dt * 2.5));
 
-    // 光束几何：裂隙 → 月球
-    const bu = this.beamMat.uniforms;
-    bu.uLevel.value = this.beamLevel;
-    bu.uTime.value = t;
-    bu.uIntensity.value = visual.lightIntensity;
-    this.beam.visible = this.beamLevel > 0.01;
-    if (this.beam.visible) {
-      const target = this.beamTarget ?? this.group.position;
-      const mid = this.group.position.clone().add(target).multiplyScalar(0.5);
-      const dir = target.clone().sub(this.group.position);
-      const len = dir.length();
-      this.beam.position.set(mid.x, mid.y, 0.5);
-      this.beam.rotation.z = Math.atan2(dir.y, dir.x);
-      this.beam.scale.set(len, this.beamWidthWorld() * 2, 1);
+    // 顶点圆环提示
+    this.rings.visible = this.hintVertex >= 0;
+    if (this.rings.visible) {
+      const rp = this.rings.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const rb = this.rings.geometry.getAttribute('aBright') as THREE.BufferAttribute;
+      for (let i = 0; i < 3; i++) {
+        rp.setXYZ(i, this.vWorld[i].x, this.vWorld[i].y, this.vWorld[i].z + 0.2);
+        rb.setX(i, i === this.hintVertex ? 1 : 0);
+      }
+      rp.needsUpdate = true;
+      rb.needsUpdate = true;
+      this.ringMat.uniforms.uPixelRatio.value = this.sm.renderer.getPixelRatio();
     }
 
     if (this.label !== this.lastLabel) {
@@ -339,23 +428,14 @@ export class SpatialAnomaly {
     }
   }
 
-  /** 光束目标（月球中心），由 main 设置 */
-  beamTarget: THREE.Vector3 | null = null;
-
-  get beamWidthSq(): number {
-    return this.beamWidthWorld() / this.sm.viewH;
-  }
-
   dispose(): void {
     this.sm.overlayScene.remove(this.group);
-    this.sm.overlayScene.remove(this.beam);
+    this.sm.overlayScene.remove(this.rings);
     this.lines.geometry.dispose();
     this.lineMat.dispose();
     this.verts.geometry.dispose();
     this.vertMat.dispose();
-    this.beam.geometry.dispose();
-    this.beamMat.dispose();
+    this.rings.geometry.dispose();
+    this.ringMat.dispose();
   }
 }
-
-export { EDGE_COLORS };

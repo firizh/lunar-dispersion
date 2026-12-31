@@ -3,13 +3,12 @@
  * 所有 HUD / 控制台调节项直接写入此对象，各渲染模块每帧读取。
  */
 
-export type VisualMode = 'mono' | 'spectrum' | 'density';
+export type VisualMode = 'mono' | 'spectrum';
 export type PrismState = 'DORMANT' | 'ACTIVE' | 'RESONANCE';
 
 export interface VisualState {
-  // 光学
-  prismAngle: number; // 空间裂隙旋转角（度）
-  dispersion: number; // RGB 通道分离强度 0–1
+  // 光学（裂隙旋转角不在此处：仅由按住顶点拖拽驱动，见 SpatialAnomaly）
+  dispersion: number; // 共振光锥半宽 / RGB 重影强度 0–1
   lightIntensity: number; // 光谱照射强度 0–2
   meteorFrequency: number; // 流星出现频率倍率 0–2
 
@@ -30,7 +29,6 @@ export interface VisualState {
 }
 
 export const visual: VisualState = {
-  prismAngle: 0,
   dispersion: 0.55,
   lightIntensity: 1.0,
   meteorFrequency: 1.0,
@@ -90,7 +88,16 @@ export const ENV = {
   lowPower: (navigator.hardwareConcurrency ?? 8) <= 4,
 };
 
-/** 质量档位：粒子数量、dpr 上限 */
+/** 质量档位：粒子数量、dpr 上限（月尘：桌面 128 / 移动 72；星云固定层 2800/1300，流动层 1200/580） */
 export const QUALITY = ENV.mobile || ENV.lowPower
-  ? { dprCap: 1.5, nebula: 4200, stars: [1500, 700, 160], dust: 46, cell: 8 }
-  : { dprCap: 1.75, nebula: 11000, stars: [2600, 1100, 240], dust: 90, cell: 7 };
+  ? { dprCap: 1.5, nebulaFlow: 580, nebulaStatic: 1300, stars: [1500, 700, 160], dust: 72, cell: 8 }
+  : { dprCap: 1.75, nebulaFlow: 1200, nebulaStatic: 2800, stars: [2600, 1100, 240], dust: 128, cell: 7 };
+
+/** 星云：流动层循环边界（视口分数，超出显示范围后才淡出回卷） */
+export const NEBULA_WRAP = { min: -0.26, max: 1.26, fadeBand: 0.1 };
+
+/** 共振态持续秒数（激发共振按钮 / 点击流星） */
+export const RESONANCE_SECONDS = 4.6;
+
+/** 不可见彩光射线：半宽 = along * (0.14 + dispersion * 0.24) + 24px */
+export const CONE = { spreadBase: 0.14, spreadDisp: 0.24, px: 24 };

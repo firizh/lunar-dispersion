@@ -1,7 +1,25 @@
 # LUNAR DISPERSION — 验证记录与已知限制
 
+## v1.1 增量升级验证（2027-01-01）
+
+验证方式：无头 Chromium + SwiftShader，生产构建；用验证钩子 `__ld.advance()` 按固定步长推进场景（软件渲染下真实时间不可靠），每步截图 + 页面内状态读取。零控制台错误。
+
+| 项 | 实测结果 |
+| --- | --- |
+| 2 月尘 | 低核档位 72（桌面档位代码路径相同，128）；字符含 ×、˙；三色 + 微晕可见（`70-steady.png`） |
+| 3 双层星云 | 固定层 1300 / 流动层 580（低核档；桌面 2800 / 1200）；流动层循环边界 -0.26..1.26，仅在超出显示范围后淡出回卷 |
+| 4 流星 | p0/p2 均在视口外；销毁时头部已超出画面 180px、尾迹越过终点（进度 1.24 - 尾长 0.10 ≥ 1），未在屏幕内消失 |
+| 5 毛玻璃 | 加载框/入口/提示：`rgba(10,18,32,0.14)` + `blur(24px) saturate(1.52)` + 描边 `rgba(255,255,255,0.13)`；遥测区 bg/边框/阴影均为 none/0；副标题阴影生效 |
+| 6 双语 | 默认 `zh-CN`，按钮显示 EN；切换后 lang=en、按钮「中文」，副标题/遥测/快捷键/控制台/入口全部英文；再切回中文 |
+| 7 共振光锥 | 无可见光束、无手动色板；休眠态月面彩色像素 0.0；激发共振后 RESONANCE、月面彩色字符占比 10.8%（六色分带，`71-resonance.png`）；结束后回落至 0.0004 |
+| 8 顶点旋转 | PRISM ANGLE 滑块不存在；悬停顶点 hint=0、光标 grab；拖动中 rotate / grabbing；角度 -0.9 → 1.003（≈60°）→ -0.857（≈-52°，射线穿过月球中心） |
+
+截图：`verification/v11-steady-zh-glass.png`、`v11-resonance-cone-sixcolor.png`、`v11-restored-grayscale.png`、`v11-ui-english.png`、`v11-vertex-ring-hint.png`。
+
+## v1.0 原始验证
+
 验证方式：无头 Chromium（Playwright）+ SwiftShader 软件 WebGL，视口 1440×900，生产构建 `dist/`（`vite preview`）。
-所有结论来自实际截图与页面内状态读取（`window.__ld.state()`），非推断。截图见 `verification/`。
+所有结论来自实际截图与页面内状态读取（`window.__ld.state()`），非推断。
 
 > 软件渲染帧率约 20 FPS，`dt` 钳制 0.05s，揭幕按累计时钟推进，因此截图需等待 40s 以上才能看到完全体；真实 GPU 上揭幕约 3–5s 完成。
 
@@ -50,5 +68,7 @@
 - 无头 SwiftShader 20 FPS；真实 GPU 预期 60 FPS，未在真实 GPU 上实测。
 - 流星点击命中区为头部约 4% 视口高度，高速流星需预判。
 - `MONO` 模式下流星尾迹亦为灰度（设计取舍）。
-- 字体：无网络字体时回退到系统等宽字体，字形形状随平台略有差异。
-- 验证用调试钩子 `window.__ld`（`state / clock / spawnMeteor / clickMeteor / raw`）保留在 `main.ts`，只读或触发已有行为，不影响正常使用。
+- v1.1：`VISUAL MODE` 的 DENSITY 色带模式已移除（手动色板），仅保留 MONO / SPECTRUM（共振光锥）。
+- v1.1：`MONO` 模式下流星尾迹同受灰度化（MONO 即全灰度艺术模式，原行为）。
+- 字体：Noto Sans SC 通过 Google Fonts 引入（`display=swap`），离线时回退系统字体。
+- 验证用调试钩子 `window.__ld`（`state / advance / clock / vertexScreen / resonance / spawnMeteor / clickMeteor / meteorInfo / countDust / raw`）保留在 `main.ts`，只读或触发已有行为，不影响正常使用。

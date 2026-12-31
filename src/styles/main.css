@@ -1,4 +1,4 @@
-/* LUNAR DISPERSION — 极简深空 HUD 样式 */
+/* LUNAR DISPERSION — 极简深空 HUD 样式（高透明毛玻璃 + 纯净遥测） */
 :root {
   --void: #04060b;
   --space: #080d17;
@@ -13,9 +13,13 @@
   --violet: #a99aff;
   --pink: #e49acd;
   --gold: #f0c98c;
-  --mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
-    'Noto Sans SC', monospace;
-  --sans: 'Space Grotesk', 'Segoe UI', 'Helvetica Neue', 'Noto Sans SC', sans-serif;
+  --mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans SC', monospace;
+  --sans: 'Space Grotesk', 'Noto Sans SC', 'Segoe UI', 'Helvetica Neue', sans-serif;
+  /* 毛玻璃令牌：底色 0.14 · blur(24px) saturate(150–160%) · 高光描边 0.13–0.15 · 内侧高光 */
+  --glass-bg: rgba(10, 18, 32, 0.14);
+  --glass-border: rgba(255, 255, 255, 0.13);
+  --glass-blur: blur(24px) saturate(152%);
+  --glass-shadow: 0 12px 36px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 * {
@@ -57,6 +61,15 @@ body {
   touch-action: none;
 }
 
+/* ---------- 高透明毛玻璃基类 ---------- */
+.glass {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
 /* ---------- 加载层 ---------- */
 #loader {
   position: absolute;
@@ -73,20 +86,26 @@ body {
   pointer-events: none;
 }
 .loader-inner {
-  width: min(420px, 82vw);
+  width: min(420px, 88vw);
+  padding: 28px 32px;
+  border-radius: 16px;
 }
 .loader-title {
   font-family: var(--sans);
   font-size: clamp(24px, 4vw, 34px);
   letter-spacing: 0.42em;
   color: var(--moon);
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
-.loader-sub {
+.loader-sub,
+.loader-sub2 {
   font-size: 10px;
   letter-spacing: 0.3em;
   color: var(--dim);
-  margin-bottom: 34px;
+  line-height: 1.7;
+}
+.loader-sub2 {
+  margin-bottom: 28px;
 }
 .loader-lines {
   display: grid;
@@ -155,13 +174,47 @@ body {
   color: var(--moon);
   text-indent: 0.34em;
 }
+/* 副标题：柔和深色文字阴影，保证在星云背景上可读 */
 .hud-title p {
   margin-top: 8px;
   font-size: 10px;
   letter-spacing: 0.3em;
-  color: var(--dim);
+  color: var(--ascii);
+  line-height: 1.8;
+  text-shadow:
+    0 2px 12px rgba(4, 6, 11, 0.9),
+    0 1px 3px rgba(4, 6, 11, 0.95);
 }
 
+/* 右上角按钮组：语言切换 + 控制台入口 */
+.hud-topright {
+  position: absolute;
+  top: 28px;
+  right: 30px;
+  display: flex;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.lang-button,
+.console-entry {
+  color: var(--ascii);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  padding: 8px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 0.3s, border-color 0.3s;
+  appearance: none;
+}
+.lang-button:hover,
+.console-entry:hover {
+  color: var(--cyan);
+  border-color: rgba(125, 227, 245, 0.38);
+}
+
+/* 遥测：纯净无框文字（无背景 / 边框 / 模糊 / 阴影） */
 .hud-data {
   position: absolute;
   right: 30px;
@@ -171,9 +224,13 @@ body {
   color: var(--muted);
   text-align: right;
   line-height: 1.9;
-  padding: 10px 12px;
-  background: linear-gradient(180deg, rgba(4, 6, 11, 0) 0%, rgba(4, 6, 11, 0.55) 100%);
-  text-shadow: 0 1px 6px rgba(4, 6, 11, 0.95);
+  background: none;
+  border: none;
+  padding: 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  text-shadow: none;
 }
 .hud-data b {
   font-weight: 400;
@@ -181,7 +238,8 @@ body {
   display: inline-block;
   min-width: 86px;
   text-align: left;
-  text-shadow: 0 1px 6px rgba(4, 6, 11, 0.95), 0 0 10px rgba(4, 6, 11, 0.8);
+  margin-left: 10px;
+  text-shadow: none;
 }
 .hud-data .lit {
   color: var(--cyan);
@@ -190,86 +248,70 @@ body {
   color: var(--gold);
 }
 
+/* 底部快捷键栏：毛玻璃 */
 .hud-hint {
   position: absolute;
-  left: 38px;
+  left: 30px;
   bottom: 26px;
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  color: var(--dim);
-  line-height: 2;
-  opacity: 0.85;
+  padding: 7px 12px;
+  border-radius: 10px;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  line-height: 1.8;
+  max-width: min(760px, calc(100vw - 380px));
 }
 .hud-hint kbd {
-  color: var(--muted);
-  border: 1px solid var(--shadow);
+  color: var(--ascii);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   padding: 1px 5px;
   border-radius: 2px;
   font-family: inherit;
   font-size: 9px;
+  margin-right: 6px;
 }
 
-/* 事件记录提示 */
+/* 事件提示 Toast：毛玻璃胶囊 */
 .hud-toast {
   position: absolute;
   top: 26%;
   left: 50%;
   transform: translateX(-50%);
+  padding: 8px 20px;
+  border-radius: 999px;
+  border-color: rgba(125, 227, 245, 0.32);
   font-size: 12px;
-  letter-spacing: 0.3em;
+  letter-spacing: 0.28em;
   color: var(--ascii);
   opacity: 0;
-  transition: opacity 0.8s ease;
-  text-shadow: 0 0 14px rgba(125, 158, 255, 0.35);
+  transition: opacity 0.55s ease, transform 0.55s ease;
+  text-shadow: 0 1px 8px rgba(4, 6, 11, 0.9);
   white-space: nowrap;
 }
 .hud-toast.show {
   opacity: 1;
 }
 
-/* ---------- 控制台 ---------- */
-.console-entry {
-  position: absolute;
-  left: 30px;
-  bottom: 74px;
-  pointer-events: auto;
-  background: rgba(8, 13, 23, 0.72);
-  border: 1px solid var(--shadow);
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.2em;
-  padding: 7px 14px;
-  cursor: pointer;
-  transition: color 0.3s, border-color 0.3s;
-  backdrop-filter: blur(4px);
-}
-.console-entry:hover {
-  color: var(--cyan);
-  border-color: var(--dim);
-}
-
+/* ---------- 控制台（毛玻璃，右上按钮下方） ---------- */
 .console {
   position: absolute;
-  left: 30px;
-  bottom: 118px;
-  width: 272px;
-  max-height: min(74vh, 640px);
+  top: 78px;
+  right: 30px;
+  width: 276px;
+  max-height: min(72vh, 640px);
   overflow-y: auto;
   pointer-events: auto;
-  background: rgba(6, 10, 18, 0.86);
-  border: 1px solid var(--shadow);
   padding: 16px 18px 18px;
+  border-radius: 16px;
   font-size: 10px;
   letter-spacing: 0.1em;
   color: var(--muted);
-  backdrop-filter: blur(8px);
-  transform: translateY(8px);
+  transform: translateY(-8px);
   opacity: 0;
   visibility: hidden;
   transition: opacity 0.25s ease, transform 0.25s ease, visibility 0.25s;
   scrollbar-width: thin;
-  scrollbar-color: var(--shadow) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
 .console.open {
   opacity: 1;
@@ -294,7 +336,7 @@ body {
   letter-spacing: 0.24em;
   color: var(--dim);
   margin: 14px 0 8px;
-  border-top: 1px solid rgba(26, 36, 51, 0.7);
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
   padding-top: 10px;
 }
 .console .row {
@@ -324,7 +366,7 @@ body {
 }
 .console input[type='range']::-webkit-slider-runnable-track {
   height: 1px;
-  background: var(--shadow);
+  background: rgba(255, 255, 255, 0.22);
 }
 .console input[type='range']::-webkit-slider-thumb {
   appearance: none;
@@ -333,7 +375,7 @@ body {
   margin-top: -4px;
   background: var(--ascii);
   border: none;
-  transform: rotate(45deg);
+  border-radius: 50%;
   transition: background 0.2s;
 }
 .console input[type='range']:hover::-webkit-slider-thumb {
@@ -341,20 +383,19 @@ body {
 }
 .console input[type='range']::-moz-range-track {
   height: 1px;
-  background: var(--shadow);
+  background: rgba(255, 255, 255, 0.22);
 }
 .console input[type='range']::-moz-range-thumb {
   width: 9px;
   height: 9px;
   background: var(--ascii);
   border: none;
-  border-radius: 0;
-  transform: rotate(45deg);
 }
 .console select {
   grid-column: 1 / -1;
-  background: var(--space);
-  border: 1px solid var(--shadow);
+  background: rgba(8, 13, 23, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
   color: var(--ascii);
   font-family: var(--mono);
   font-size: 9px;
@@ -365,24 +406,26 @@ body {
 .console .mode-switch {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 4px;
   margin-top: 4px;
 }
-.console .mode-switch button {
-  background: var(--space);
-  border: 1px solid var(--shadow);
-  color: var(--dim);
+.console .mode-switch button,
+.console .btns button {
+  background: rgba(8, 13, 23, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  color: var(--muted);
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 9px;
   letter-spacing: 0.14em;
-  padding: 6px 0;
+  padding: 7px 0;
   cursor: pointer;
   transition: all 0.25s;
 }
 .console .mode-switch button.active {
   color: var(--cyan);
-  border-color: var(--dim);
+  border-color: rgba(125, 227, 245, 0.4);
 }
 .console .btns {
   display: grid;
@@ -390,20 +433,10 @@ body {
   gap: 6px;
   margin-top: 12px;
 }
-.console .btns button {
-  background: transparent;
-  border: 1px solid var(--shadow);
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.16em;
-  padding: 8px 0;
-  cursor: pointer;
-  transition: all 0.25s;
-}
-.console .btns button:hover {
+.console .btns button:hover,
+.console .mode-switch button:hover {
   color: var(--cyan);
-  border-color: var(--dim);
+  border-color: rgba(125, 227, 245, 0.4);
 }
 
 /* ---------- 降级画面 ---------- */
@@ -432,6 +465,10 @@ body {
     top: 22px;
     left: 20px;
   }
+  .hud-topright {
+    top: 18px;
+    right: 14px;
+  }
   .hud-data {
     right: 16px;
     bottom: 16px;
@@ -443,15 +480,11 @@ body {
   .hud-hint {
     display: none;
   }
-  .console-entry {
-    left: 16px;
-    bottom: 58px;
-  }
   .console {
     left: 12px;
     right: 12px;
+    top: 66px;
     width: auto;
-    bottom: 100px;
     max-height: 56vh;
   }
 }

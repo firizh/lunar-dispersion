@@ -53,6 +53,11 @@ export class AnimationManager {
     return this.clock;
   }
 
+  /** 验证用：直接推进场景时钟（无头软件渲染下避免按真实时间等待） */
+  advance(seconds: number): void {
+    this.clock += seconds;
+  }
+
   private onVisibility(): void {
     if (document.hidden) {
       cancelAnimationFrame(this.raf);

@@ -19,26 +19,18 @@ export const CHANNELS: Channel[] = [
   { key: 'V', label: 'VIOLET', color: [0.66, 0.54, 1.0], brightness: 0.7, note: '紫 · 边缘色差' },
 ];
 
-export const MODES: VisualMode[] = ['mono', 'spectrum', 'density'];
+export const MODES: VisualMode[] = ['mono', 'spectrum'];
 
+/** 0 = MONO（全灰度），1 = SPECTRUM（仅共振态光锥内字符染色） */
 export function modeToUniform(mode: VisualMode): number {
-  switch (mode) {
-    case 'mono':
-      return 0;
-    case 'density':
-      return 2;
-    default:
-      return 1;
-  }
+  return mode === 'mono' ? 0 : 1;
 }
 
-/** 光照状态机：WHITE → REFRACTION → ILLUMINATION → DISPERSION → RESTORATION */
+/** 光照状态机：上升 REFRACTION → ILLUMINATION/DISPERSION，下降 RESTORATION → WHITE */
 export type LightPhase = 'WHITE' | 'REFRACTION' | 'ILLUMINATION' | 'DISPERSION' | 'RESTORATION';
 
-export function lightPhase(beamLevel: number, dispersion: number, resonance: boolean): LightPhase {
-  if (beamLevel <= 0.01) return 'WHITE';
-  if (resonance && dispersion > 0.2) return 'DISPERSION';
-  if (beamLevel < 0.35) return beamLevel > 0 ? 'REFRACTION' : 'WHITE';
-  if (beamLevel >= 0.98) return 'ILLUMINATION';
-  return 'RESTORATION';
+export function lightPhase(resLevel: number, dispersion: number, rising = false): LightPhase {
+  if (resLevel <= 0.01) return 'WHITE';
+  if (resLevel >= 0.98) return dispersion > 0.2 ? 'DISPERSION' : 'ILLUMINATION';
+  return rising ? 'REFRACTION' : 'RESTORATION';
 }

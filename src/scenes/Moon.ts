@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MOON_VERT, MOON_FRAG } from '../shaders/moon';
-import { LAYOUT, visual } from '../config/visualConfig';
+import { LAYOUT } from '../config/visualConfig';
 import type { SceneManager } from '../core/SceneManager';
 
 const ROTATION_SPEED = 0.012; // rad/s：极慢自转
@@ -8,7 +8,7 @@ const ROTATION_SPEED = 0.012; // rad/s：极慢自转
 /**
  * Moon — 月球（LUNAR MATRIX 的"灰度基底"）
  * 程序化月面（噪声 + 陨石坑）以灰度渲染进场景目标，再由 ASCII 引擎映射为字符矩阵。
- * 颜色永远不在月面着色器中产生，只由后处理的光谱事件作用于字符。
+ * 颜色永远不在月面着色器中产生；共振态仅在射线命中区域提升亮度（克制的晕染）。
  */
 export class Moon {
   readonly mesh: THREE.Mesh;
@@ -27,6 +27,11 @@ export class Moon {
         uPulseDir: { value: new THREE.Vector3(0, 0, 1) },
         uPulseTime: { value: -1 },
         uModel: { value: new THREE.Matrix4() },
+        uRayOrigin: { value: new THREE.Vector3() },
+        uRayDir: { value: new THREE.Vector2(1, 0) },
+        uConeSpread: { value: 0.14 },
+        uConePx: { value: 0.25 },
+        uResLevel: { value: 0 },
       },
     });
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 80), this.material);
@@ -63,6 +68,20 @@ export class Moon {
   pulse(dirObject: THREE.Vector3): void {
     this.material.uniforms.uPulseDir.value.copy(dirObject);
     this.material.uniforms.uPulseTime.value = 0;
+  }
+
+  /**
+   * 设置共振彩光射线参数（世界系）
+   * @param coneSpread 半宽斜率（sq 单位，与后处理一致）
+   * @param conePxWorld 24px 对应的世界长度
+   */
+  setRay(origin: THREE.Vector3, angle: number, coneSpread: number, conePxWorld: number, resLevel: number): void {
+    const u = this.material.uniforms;
+    (u.uRayOrigin.value as THREE.Vector3).copy(origin);
+    (u.uRayDir.value as THREE.Vector2).set(Math.cos(angle), Math.sin(angle));
+    u.uConeSpread.value = coneSpread;
+    u.uConePx.value = conePxWorld;
+    u.uResLevel.value = resLevel;
   }
 
   tick(dt: number, beamDir: THREE.Vector3, beamLevel: number, introTime: number): void {
