@@ -1,0 +1,84 @@
+import * as THREE from 'three';
+import { MOON_VERT, MOON_FRAG } from '../shaders/moon';
+import { LAYOUT, visual } from '../config/visualConfig';
+import type { SceneManager } from '../core/SceneManager';
+
+const ROTATION_SPEED = 0.012; // rad/s：极慢自转
+
+/**
+ * Moon — 月球（LUNAR MATRIX 的"灰度基底"）
+ * 程序化月面（噪声 + 陨石坑）以灰度渲染进场景目标，再由 ASCII 引擎映射为字符矩阵。
+ * 颜色永远不在月面着色器中产生，只由后处理的光谱事件作用于字符。
+ */
+export class Moon {
+  readonly mesh: THREE.Mesh;
+  readonly material: THREE.ShaderMaterial;
+  readonly group = new THREE.Group();
+
+  constructor(private sm: SceneManager) {
+    this.material = new THREE.ShaderMaterial({
+      vertexShader: MOON_VERT,
+      fragmentShader: MOON_FRAG,
+      uniforms: {
+        uTime: { value: 0 },
+        uIntro: { value: 0 },
+        uBeamDir: { value: new THREE.Vector3(-1, 0.3, 0) },
+        uBeamLevel: { value: 0 },
+        uPulseDir: { value: new THREE.Vector3(0, 0, 1) },
+        uPulseTime: { value: -1 },
+        uModel: { value: new THREE.Matrix4() },
+      },
+    });
+    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 80), this.material);
+    this.material.uniforms.uModel.value = this.mesh.matrixWorld;
+    this.group.add(this.mesh);
+    this.group.position.z = -0.5;
+    this.sm.scene.add(this.group);
+    this.layout();
+  }
+
+  get radius(): number {
+    return this.mesh.scale.x;
+  }
+
+  get center(): THREE.Vector3 {
+    return this.group.position;
+  }
+
+  /** 根据当前视口重新定位/缩放（中心 ≈ 78% X, 91% Y，直径 ≈ 70% 视口高） */
+  layout(): void {
+    const c = this.sm.fractionToWorld(LAYOUT.moon.x, LAYOUT.moon.y);
+    this.group.position.set(c.x, c.y, -0.5);
+    const r = (LAYOUT.moon.diameter / 2) * this.sm.viewH;
+    this.mesh.scale.setScalar(r);
+  }
+
+  /** @returns 点击点在物体空间的单位方向（用于脉冲）或 null */
+  hitTest(raycaster: THREE.Raycaster): THREE.Vector3 | null {
+    const hit = raycaster.intersectObject(this.mesh, false)[0];
+    if (!hit) return null;
+    return this.mesh.worldToLocal(hit.point.clone()).normalize();
+  }
+
+  pulse(dirObject: THREE.Vector3): void {
+    this.material.uniforms.uPulseDir.value.copy(dirObject);
+    this.material.uniforms.uPulseTime.value = 0;
+  }
+
+  tick(dt: number, beamDir: THREE.Vector3, beamLevel: number, introTime: number): void {
+    const u = this.material.uniforms;
+    this.mesh.rotation.y += dt * ROTATION_SPEED;
+    if (u.uPulseTime.value >= 0) u.uPulseTime.value += dt;
+    const k = THREE.MathUtils.clamp((introTime - 0.5) / 2.2, 0, 1);
+    u.uIntro.value = k * k * (3 - 2 * k);
+    u.uBeamDir.value.copy(beamDir);
+    u.uBeamLevel.value = beamLevel;
+    u.uTime.value += dt;
+  }
+
+  dispose(): void {
+    this.sm.scene.remove(this.group);
+    this.mesh.geometry.dispose();
+    this.material.dispose();
+  }
+}

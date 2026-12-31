@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="LUNAR DISPERSION — an interactive study of light & cosmos" />
+    <title>LUNAR DISPERSION</title>
+    <link rel="stylesheet" href="./src/styles/main.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- WebGL 画布由 SceneManager 注入 -->
+      <div id="stage"></div>
+
+      <!-- 实验启动加载层 -->
+      <div id="loader" aria-live="polite">
+        <div class="loader-inner">
+          <div class="loader-title">LUNAR DISPERSION</div>
+          <div class="loader-sub">AN INTERACTIVE STUDY OF LIGHT &amp; COSMOS</div>
+          <div class="loader-lines">
+            <div class="loader-line" data-line="0">INITIALIZING OBSERVATORY<span class="ok"></span></div>
+            <div class="loader-line" data-line="1">LOADING STAR FIELD<span class="ok"></span></div>
+            <div class="loader-line" data-line="2">CALIBRATING ANOMALY<span class="ok"></span></div>
+            <div class="loader-line" data-line="3">GENERATING ASCII MATRIX<span class="ok"></span></div>
+          </div>
+          <div class="loader-ready" data-line="4">OPTICAL SYSTEM READY.</div>
+        </div>
+      </div>
+
+      <!-- HUD / 控制台由 TS 生成 -->
+      <div id="hud"></div>
+
+      <!-- WebGL 不可用时的 Canvas 2D 降级画面 -->
+      <div id="fallback" hidden></div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
