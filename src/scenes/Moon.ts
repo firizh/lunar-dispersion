@@ -3,7 +3,8 @@ import { MOON_VERT, MOON_FRAG } from '../shaders/moon';
 import { LAYOUT } from '../config/visualConfig';
 import type { SceneManager } from '../core/SceneManager';
 
-const ROTATION_SPEED = 0.012; // rad/s：极慢自转
+/** 自转速度（rad/s）：一圈约 2 分钟，肉眼可辨但保持沉静 */
+const ROTATION_SPEED = 0.08; // rad/s：肉眼可辨的自转（约 79s 一圈）
 
 /**
  * Moon — 月球（LUNAR MATRIX 的"灰度基底"）

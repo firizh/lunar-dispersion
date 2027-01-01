@@ -576,7 +576,7 @@ export class Meteor {
 
 /**
  * MeteorSystem — 偶发流星事件调度
- * 默认 12–25s 间隔（受 METEOR FREQUENCY 影响），最多同时 2 颗。
+ * 默认 12–25s 间隔（受 METEOR FREQUENCY 影响）；计时器到期即生成，最多同时 4 颗。
  */
 export class MeteorSystem {
   private meteors: Meteor[] = [];
@@ -584,12 +584,22 @@ export class MeteorSystem {
   private firstDelay: number;
 
   constructor(private sm: SceneManager, glyphTex: THREE.Texture, glyphCount: number) {
-    for (let i = 0; i < 2; i++) this.meteors.push(new Meteor(sm, glyphTex, glyphCount));
+    for (let i = 0; i < 4; i++) this.meteors.push(new Meteor(sm, glyphTex, glyphCount));
     this.firstDelay = ENV.reducedMotion ? 20 : 7;
   }
 
   active(): Meteor | null {
     return this.meteors.find((m) => m.active) ?? null;
+  }
+
+  /** 当前所有活动流星（验证 / 多流星状态用） */
+  activeList(): Meteor[] {
+    return this.meteors.filter((m) => m.active);
+  }
+
+  /** 当前活动数量（验证用） */
+  activeCount(): number {
+    return this.meteors.filter((m) => m.active).length;
   }
 
   /** 点击命中任意活动流星 → 触发彩蛋 */
@@ -620,18 +630,17 @@ export class MeteorSystem {
   tick(introStarted: boolean, ...args: Parameters<Meteor['tick']>): ReturnType<Meteor['tick']> {
     const t = args[1];
     const acc = { moonDisturb: 0, proximity: 0, push: new THREE.Vector3() };
-    let any = false;
     for (const m of this.meteors) {
       const r = m.tick(...args);
       acc.moonDisturb = Math.max(acc.moonDisturb, r.moonDisturb);
       acc.proximity = Math.max(acc.proximity, r.proximity);
       if (r.push.lengthSq() > 0) acc.push.copy(r.push);
-      any = any || m.active;
     }
+    // 调度：计时器到期即生成，与是否已有流星无关（允许同时存在多颗，上限 = 池大小 4）
     if (introStarted) {
       if (this.nextAt === null) this.schedule(t, true);
       const at = this.nextAt ?? 0;
-      if (t > at && !any) {
+      if (t > at) {
         this.spawnNow(args[2]);
         this.schedule(t);
       }

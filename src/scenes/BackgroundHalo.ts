@@ -6,7 +6,7 @@ import type { NebulaInput } from './Nebula';
 /**
  * BackgroundHalo — 背景平面（完全复刻参考实现）
  * 深空渐变（左上锚定星云色调）+ 流动的多色有机洗色（青绿 / 蓝宝石 / 紫 / 玫瑰）+ 裂隙局部透镜 + 抗色带抖动。
- * 不透明、最先绘制（renderOrder -10）。
+ * 叠加层加法混合（renderOrder 4）：只输出超出底色的增量，月面圆盘内不绘制。
  */
 const BG_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -64,9 +64,9 @@ void main() {
   col += vec3(0.078, 0.038, 0.118) * viol * (1.0 - 0.06 * sin(uTime * 0.25));
   col += vec3(0.092, 0.042, 0.078) * rose * breathe;
 
-  // 抗色带抖动
+  // 抗色带抖动；输出"超出底色的部分"供叠加层相加（底色本身由 ASCII 后处理提供）
   col += (hash(gl_FragCoord.xy + fract(uTime) * 10.0) - 0.5) * 0.004;
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(max(col - voidCol, 0.0), 1.0);
 }
 `;
 
@@ -80,6 +80,9 @@ export class BackgroundHalo {
       fragmentShader: BG_FRAG,
       depthTest: false,
       depthWrite: false,
+      // 叠加层：以"超出底色的部分"做叠加，不经 ASCII 量化，洗色质感与参考一致
+      blending: THREE.AdditiveBlending,
+      transparent: true,
       uniforms: {
         uTime: { value: 0 },
         uRes: { value: new THREE.Vector2(1, 1) },
@@ -90,8 +93,8 @@ export class BackgroundHalo {
     });
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat);
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -10;
-    this.sm.scene.add(this.mesh);
+    this.mesh.renderOrder = 4;
+    this.sm.overlayScene.add(this.mesh);
   }
 
   tick(t: number, _introTime: number, input: NebulaInput): void {
@@ -104,7 +107,7 @@ export class BackgroundHalo {
   }
 
   dispose(): void {
-    this.sm.scene.remove(this.mesh);
+    this.sm.overlayScene.remove(this.mesh);
     this.mesh.geometry.dispose();
     this.mat.dispose();
   }

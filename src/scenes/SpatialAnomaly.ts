@@ -317,7 +317,9 @@ export class SpatialAnomaly {
 
   /** 指针是否落在裂隙附近（margin 为半径倍数；参考：2.4 内 ACTIVE） */
   hitTest(worldPoint: THREE.Vector3, margin = 1): boolean {
-    return worldPoint.distanceTo(this.pos) < this.radius * margin;
+    const dx = worldPoint.x - this.pos.x;
+    const dy = worldPoint.y - this.pos.y;
+    return Math.hypot(dx, dy) < this.radius * margin;
   }
 
   // ---------------- 拖拽 ----------------

@@ -49,9 +49,13 @@ uniform float uAnomStrength;
 uniform float uDistortion;
 uniform float uFlow;      // 0 固定层 / 1 流动层
 uniform float uIntro;
+uniform vec2 uMoon;
+uniform float uMoonR;
+uniform float uAspect;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vSeed;
+varying vec2 vUvOut;
 
 void main() {
   float depth = position.z;
@@ -196,8 +200,9 @@ export class Nebula {
     });
     const points = new THREE.Points(geo, mat);
     points.frustumCulled = false;
-    points.renderOrder = flow ? -3 : -4;
-    this.sm.scene.add(points);
+    // 叠加层：不经过 ASCII 网格量化，保持参考实现中柔糊的光斑质感
+    points.renderOrder = flow ? 6 : 5;
+    this.sm.overlayScene.add(points);
     return { points, mat };
   }
 
@@ -224,7 +229,7 @@ export class Nebula {
 
   private disposeLayers(): void {
     for (const l of this.layers) {
-      this.sm.scene.remove(l.points);
+      this.sm.overlayScene.remove(l.points);
       l.points.geometry.dispose();
       l.mat.dispose();
     }

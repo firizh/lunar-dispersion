@@ -98,6 +98,15 @@ function boot(): void {
       sm.render(ascii.material);
     },
     meteorInfo: () => meteors.active()?.info() ?? null,
+    meteorsActive: () => meteors.activeList().map((m) => m.info()),
+    moonRotation: () => moon.mesh.rotation.y,
+    anomalyUV: () => { const u = anomaly.uv; return [u.x, u.y]; },
+    meteorCount: () => meteors.activeCount(),
+    /** 验证用：裂隙中心屏幕 px */
+    anomalyPx: () => {
+      const uv = anomaly.uv;
+      return [Math.round(uv.x * window.innerWidth), Math.round((1 - uv.y) * window.innerHeight)];
+    },
     raw: (on: boolean) => { visual.asciiEnabled = !on; },
     countDust: () => {
       // 读取几何顶点数（验证月尘上限）
