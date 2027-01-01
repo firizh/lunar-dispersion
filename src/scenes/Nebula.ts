@@ -49,13 +49,9 @@ uniform float uAnomStrength;
 uniform float uDistortion;
 uniform float uFlow;      // 0 固定层 / 1 流动层
 uniform float uIntro;
-uniform vec2 uMoon;
-uniform float uMoonR;
-uniform float uAspect;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vSeed;
-varying vec2 vUvOut;
 
 void main() {
   float depth = position.z;
