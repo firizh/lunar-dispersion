@@ -186,11 +186,11 @@ body {
     0 1px 3px rgba(4, 6, 11, 0.95);
 }
 
-/* 右上角按钮组：语言切换 + 控制台入口 */
-.hud-topright {
+/* 左下角按钮组：语言切换 + 控制台入口 */
+.hud-actions {
   position: absolute;
-  top: 28px;
-  right: 30px;
+  left: 30px;
+  bottom: 26px;
   display: flex;
   gap: 10px;
   pointer-events: auto;
@@ -214,11 +214,11 @@ body {
   border-color: rgba(125, 227, 245, 0.38);
 }
 
-/* 遥测：纯净无框文字（无背景 / 边框 / 模糊 / 阴影） */
+/* 遥测：右上角，纯净无框文字（无背景 / 边框 / 模糊 / 阴影） */
 .hud-data {
   position: absolute;
   right: 30px;
-  bottom: 26px;
+  top: 28px;
   font-size: 10px;
   letter-spacing: 0.12em;
   color: var(--muted);
@@ -248,11 +248,11 @@ body {
   color: var(--gold);
 }
 
-/* 底部快捷键栏：毛玻璃 */
+/* 快捷键栏：毛玻璃，位于左下按钮组上方 */
 .hud-hint {
   position: absolute;
   left: 30px;
-  bottom: 26px;
+  bottom: 70px;
   padding: 7px 12px;
   border-radius: 10px;
   font-size: 9px;
@@ -292,13 +292,13 @@ body {
   opacity: 1;
 }
 
-/* ---------- 控制台（毛玻璃，右上按钮下方） ---------- */
+/* ---------- 控制台（毛玻璃，左下按钮组上方，向上展开） ---------- */
 .console {
   position: absolute;
-  top: 78px;
-  right: 30px;
+  left: 30px;
+  bottom: 74px;
   width: 276px;
-  max-height: min(72vh, 640px);
+  max-height: min(64vh, 620px);
   overflow-y: auto;
   pointer-events: auto;
   padding: 16px 18px 18px;
@@ -306,7 +306,7 @@ body {
   font-size: 10px;
   letter-spacing: 0.1em;
   color: var(--muted);
-  transform: translateY(-8px);
+  transform: translateY(8px);
   opacity: 0;
   visibility: hidden;
   transition: opacity 0.25s ease, transform 0.25s ease, visibility 0.25s;
@@ -465,13 +465,13 @@ body {
     top: 22px;
     left: 20px;
   }
-  .hud-topright {
-    top: 18px;
-    right: 14px;
+  .hud-actions {
+    left: 14px;
+    bottom: 16px;
   }
   .hud-data {
-    right: 16px;
-    bottom: 16px;
+    right: 14px;
+    top: 18px;
     font-size: 9px;
   }
   .hud-data b {
@@ -483,7 +483,7 @@ body {
   .console {
     left: 12px;
     right: 12px;
-    top: 66px;
+    bottom: 60px;
     width: auto;
     max-height: 56vh;
   }

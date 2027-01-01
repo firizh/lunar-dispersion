@@ -1,73 +1,121 @@
 import * as THREE from 'three';
-import { ANOMALY_VERT, ANOMALY_FRAG, GLOW_VERT, GLOW_FRAG, RING_VERT, RING_FRAG } from '../shaders/atmosphere';
-import { LAYOUT, visual } from '../config/visualConfig';
+import { LAYOUT, ENV, visual } from '../config/visualConfig';
 import { events } from '../core/EventManager';
 import type { SceneManager } from '../core/SceneManager';
 
-const VERTEX_ANGLES = [Math.PI / 2, Math.PI / 2 + (2 * Math.PI) / 3, Math.PI / 2 + (4 * Math.PI) / 3];
-const EDGE_COLORS = ['#54c8ff', '#45d6a0', '#a88aff'];
-const VERTEX_BRIGHT = [0.85, 0.5, 0.68];
+/** 边缘/顶点专属颜色：电光蓝 · 翠绿 · 紫罗兰 */
+export const EDGE_COLORS = ['#54c8ff', '#45d6a0', '#a88aff'];
+const VERTEX_WEIGHTS = [1.0, 0.65, 0.82];
+/** 顶点基础方位（相对裂隙角）：不对称破碎三角 */
+const VERTEX_BASE = [-Math.PI / 2, Math.PI * 0.19, Math.PI * 0.86];
+const VERTEX_RADII = [1.08, 0.96, 1.12];
 /** 顶点命中范围（CSS px） */
-export const VERTEX_HIT_PX = 28;
-/** 默认旋转角：射线穿过月球中心（约 -52°），共振彩光默认完整命中月面 */
+export const VERTEX_HIT_PX = 26;
+/** 默认旋转角：射线穿过月球中心（约 -52°） */
 export const DEFAULT_ANGLE = -0.9;
 
-/** 破碎边缘：每条边的子段参数区间（含随机断裂与错位） */
-function buildBrokenEdges(): { positions: number[]; edges: number[]; perps: number[] } {
-  const V = VERTEX_ANGLES.map((a) => new THREE.Vector2(Math.cos(a), Math.sin(a)));
-  const positions: number[] = [];
-  const edges: number[] = [];
-  const perps: number[] = [];
-  for (let e = 0; e < 3; e++) {
-    const a = V[e];
-    const b = V[(e + 1) % 3];
-    const dir = b.clone().sub(a);
-    const n = dir.clone().normalize();
-    const perp = new THREE.Vector2(-n.y, n.x);
-    let u = 0.02 + Math.random() * 0.05;
-    while (u < 0.95) {
-      const segLen = 0.12 + Math.random() * 0.2;
-      const u2 = Math.min(1 - 0.03 - Math.random() * 0.05, u + segLen);
-      const off = (Math.random() - 0.5) * 0.05; // 局部错位
-      const q0 = a.clone().addScaledVector(dir, u).addScaledVector(perp, off);
-      const q1 = a.clone().addScaledVector(dir, u2).addScaledVector(perp, off + (Math.random() - 0.5) * 0.02);
-      positions.push(q0.x, q0.y, 0, q1.x, q1.y, 0);
-      edges.push(e, e);
-      perps.push(perp.x, perp.y, perp.x, perp.y);
-      u = u2 + 0.05 + Math.random() * 0.08; // 断裂间隙
-    }
-  }
-  return { positions, edges, perps };
+const MOON_RGB = new THREE.Color('#d4dee9');
+const GRAY = new THREE.Color(167 / 255, 184 / 255, 204 / 255);
+
+const EDGE_VERT = /* glsl */ `
+attribute float aA;
+attribute vec3 aColor;
+varying float vA;
+varying vec3 vColor;
+void main() {
+  vA = aA;
+  vColor = aColor;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
+`;
+const EDGE_FRAG = /* glsl */ `
+precision highp float;
+varying float vA;
+varying vec3 vColor;
+void main() {
+  gl_FragColor = vec4(vColor, vA);
+}
+`;
+
+const DOT_VERT = /* glsl */ `
+attribute float aSize;
+attribute float aBright;
+attribute vec3 aColor;
+uniform float uPixelRatio;
+varying float vA;
+varying vec3 vColor;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = aSize * uPixelRatio;
+  vA = aBright;
+  vColor = aColor;
+}
+`;
+const DOT_FRAG = /* glsl */ `
+precision highp float;
+varying float vA;
+varying vec3 vColor;
+void main() {
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  if (d > 1.0) discard;
+  float a = (1.0 - smoothstep(0.7, 1.0, d)) * vA;
+  gl_FragColor = vec4(vColor, a);
+}
+`;
+const RING_FRAG = /* glsl */ `
+precision highp float;
+varying float vA;
+varying vec3 vColor;
+void main() {
+  float r = length(gl_PointCoord - 0.5) * 2.0;
+  float ring = smoothstep(0.80, 0.90, r) * (1.0 - smoothstep(0.96, 1.0, r));
+  float a = ring * vA;
+  gl_FragColor = vec4(vColor, a);
+}
+`;
 
 export type DragMode = 'none' | 'move' | 'rotate';
 
+/** 内部透镜环纹理：中心青 → 0.55 紫 → 边缘透明 */
+function makeRingTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+  g.addColorStop(0, 'rgba(84,200,255,1)');
+  g.addColorStop(0.55, 'rgba(168,138,255,0.55)');
+  g.addColorStop(1, 'rgba(4,6,11,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+
 /**
- * SpatialAnomaly — 空间裂隙
- * 破碎三角形边界 + 三种显现状态（DORMANT / ACTIVE / RESONANCE）+ 位置拖拽 + 顶点旋转。
- * 可见的扇形光束已隐藏：共振态只向不可见方向性光锥（由 angle 决定）输出内部光学量。
- * 内部扭曲与逐字符染色在 ASCII 后处理里完成。
+ * SpatialAnomaly — 空间裂隙（破碎三角 / 三棱镜，完全复刻参考实现）
+ *  - 不对称三角顶点（随时间轻微 wobble），每条边拆成 3 段错位碎片（宽度 0.9 / 1.35px）
+ *  - 低频随机边缘脉冲（1.6–5.4s，35% 概率高亮），RESONANCE 时三边常亮
+ *  - 内部青→紫透镜环、RGB 三重残影三角（ACTIVE / RESONANCE 时）
+ *  - 顶点不等亮点、可拖拽手柄环（热态 9px / 0.85）、RESONANCE 十字线
+ *  - 状态：activeAmount（lerp 2.8）、resonanceAmount（上升 4.5 / 衰减 2.4）
+ *  - 交互：按住顶点绕中心旋转（决定共振彩光方向）；按住内部平移
  */
 export class SpatialAnomaly {
-  readonly group = new THREE.Group();
-  private lines: THREE.LineSegments;
-  private lineMat: THREE.ShaderMaterial;
-  private verts: THREE.Points;
-  private vertMat: THREE.ShaderMaterial;
-  private rings: THREE.Points;
-  private ringMat: THREE.ShaderMaterial;
-
-  /** 显现状态（浮点 0..2，缓动） */
-  state = 0;
-  private resonanceUntil = -1;
-  private hover = false;
-  private meteorNear = false;
-
+  /** 位置（世界系） */
+  private pos = new THREE.Vector3();
   /** 旋转角（弧度）：由按住顶点拖拽驱动，同时决定共振彩光的发射方向 */
   angle = DEFAULT_ANGLE;
-
-  /** 共振态强度 0..1（仅 RESONANCE 时升起，其余状态平滑归零） */
+  /** activeAmount 0..1（0 休眠）；resonanceAmount 0..1（仅 RESONANCE 时升起） */
+  state = 0;
   resLevel = 0;
+
+  private hover = false;
+  private meteorNear = false;
+  private resonanceUntil = -1;
+  private clock = 0;
+  private lastLabel = '';
+  private edgeTimers = [1.6, 3.2, 4.8];
+  private edgePhase = [0.08, 0.08, 0.08];
 
   // 拖拽
   dragging = false;
@@ -76,130 +124,141 @@ export class SpatialAnomaly {
   private grabOffset = 0;
   private vel = new THREE.Vector2();
   private lastPointer = new THREE.Vector3();
-
-  // 悬停 / 拖动中的顶点（圆环提示）
+  /** 悬停中的顶点（-1 无） */
   hintVertex = -1;
 
-  // 边缘高光调度
-  private glow = [0, 0, 0];
-  private pulseEdge = -1;
-  private pulseStart = 0;
-  private nextPulse = 2;
-
-  private clock = 0;
-  private lastLabel = '';
   private vWorld = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  private vPx = [new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2()];
+
+  // 渲染对象
+  private ringSprite: THREE.Mesh;
+  private ringMat: THREE.MeshBasicMaterial;
+  private ringTex: THREE.CanvasTexture;
+  private ghosts: THREE.LineLoop[] = [];
+  private ghostMats: THREE.LineBasicMaterial[] = [];
+  private edges: THREE.Mesh;
+  private edgeGeo: THREE.BufferGeometry;
+  private edgeMat: THREE.ShaderMaterial;
+  private dots: THREE.Points;
+  private dotsMat: THREE.ShaderMaterial;
+  private rings: THREE.Points;
+  private ringsMat: THREE.ShaderMaterial;
+  private cross: THREE.LineSegments;
+  private crossMat: THREE.LineBasicMaterial;
 
   constructor(private sm: SceneManager) {
-    const { positions, edges, perps } = buildBrokenEdges();
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('aEdge', new THREE.Float32BufferAttribute(edges, 1));
-    geo.setAttribute('aPerp', new THREE.Float32BufferAttribute(perps, 2));
-    this.lineMat = new THREE.ShaderMaterial({
-      vertexShader: ANOMALY_VERT,
-      fragmentShader: ANOMALY_FRAG,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      uniforms: {
-        uTime: { value: 0 },
-        uEdgeCol0: { value: new THREE.Color(EDGE_COLORS[0]) },
-        uEdgeCol1: { value: new THREE.Color(EDGE_COLORS[1]) },
-        uEdgeCol2: { value: new THREE.Color(EDGE_COLORS[2]) },
-        uGlow0: { value: 0 },
-        uGlow1: { value: 0 },
-        uGlow2: { value: 0 },
-        uBase: { value: 0.12 },
-        uIntro: { value: 0 },
-      },
-    });
-    this.lines = new THREE.LineSegments(geo, this.lineMat);
-    this.lines.frustumCulled = false;
+    const o = sm.overlayScene;
+    const dpr = () => sm.renderer.getPixelRatio();
 
-    // 三个顶点辉光：亮度不同
-    const vp = new Float32Array(9);
-    const vsize = new Float32Array(3);
-    const vb = new Float32Array(3);
-    const vc = new Float32Array(9);
-    for (let i = 0; i < 3; i++) {
-      vp[i * 3] = Math.cos(VERTEX_ANGLES[i]);
-      vp[i * 3 + 1] = Math.sin(VERTEX_ANGLES[i]);
-      vsize[i] = 0.55 + VERTEX_BRIGHT[i] * 0.5;
-      vb[i] = VERTEX_BRIGHT[i];
-      const c = new THREE.Color(EDGE_COLORS[i]);
-      vc[i * 3] = c.r; vc[i * 3 + 1] = c.g; vc[i * 3 + 2] = c.b;
+    // 内部透镜环
+    this.ringTex = makeRingTexture();
+    this.ringMat = new THREE.MeshBasicMaterial({ map: this.ringTex, transparent: true, depthTest: false, depthWrite: false, opacity: 0 });
+    this.ringSprite = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.ringMat);
+    this.ringSprite.frustumCulled = false;
+    this.ringSprite.renderOrder = 10;
+    o.add(this.ringSprite);
+
+    // RGB 残影三角
+    for (let g = 0; g < 3; g++) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+      const mat = new THREE.LineBasicMaterial({ color: new THREE.Color(EDGE_COLORS[g]), transparent: true, opacity: 0, depthTest: false, depthWrite: false });
+      const loop = new THREE.LineLoop(geo, mat);
+      loop.frustumCulled = false;
+      loop.renderOrder = 11;
+      o.add(loop);
+      this.ghosts.push(loop);
+      this.ghostMats.push(mat);
     }
-    const vgeo = new THREE.BufferGeometry();
-    vgeo.setAttribute('position', new THREE.BufferAttribute(vp, 3));
-    vgeo.setAttribute('aSize', new THREE.BufferAttribute(vsize, 1));
-    vgeo.setAttribute('aBright', new THREE.BufferAttribute(vb, 1));
-    vgeo.setAttribute('aColor', new THREE.BufferAttribute(vc, 3));
-    this.vertMat = new THREE.ShaderMaterial({
-      vertexShader: GLOW_VERT,
-      fragmentShader: GLOW_FRAG,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      uniforms: { uPixelRatio: { value: 1 } },
-    });
-    this.verts = new THREE.Points(vgeo, this.vertMat);
-    this.verts.frustumCulled = false;
 
-    this.group.add(this.lines);
-    this.group.add(this.verts);
-    this.sm.overlayScene.add(this.group);
-
-    // 顶点圆环提示（世界坐标，不在 group 内）
-    const rp = new Float32Array(9);
-    const rb = new Float32Array([0, 0, 0]);
-    const rc = new Float32Array(9);
-    for (let i = 0; i < 3; i++) {
-      const c = new THREE.Color(EDGE_COLORS[i]);
-      rc[i * 3] = c.r; rc[i * 3 + 1] = c.g; rc[i * 3 + 2] = c.b;
+    // 碎片边丝带（3 边 × 3 段 × 4 顶点）
+    this.edgeGeo = new THREE.BufferGeometry();
+    const idx: number[] = [];
+    for (let s = 0; s < 9; s++) {
+      const a = s * 4;
+      idx.push(a, a + 2, a + 1, a + 2, a + 3, a + 1);
     }
-    const rgeo = new THREE.BufferGeometry();
-    rgeo.setAttribute('position', new THREE.BufferAttribute(rp, 3));
-    rgeo.setAttribute('aBright', new THREE.BufferAttribute(rb, 1));
-    rgeo.setAttribute('aColor', new THREE.BufferAttribute(rc, 3));
-    this.ringMat = new THREE.ShaderMaterial({
-      vertexShader: RING_VERT,
-      fragmentShader: RING_FRAG,
-      transparent: true,
-      depthWrite: false,
-      depthTest: false,
-      blending: THREE.AdditiveBlending,
-      uniforms: { uPixelRatio: { value: 1 } },
-    });
-    this.rings = new THREE.Points(rgeo, this.ringMat);
+    this.edgeGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(36 * 3), 3));
+    this.edgeGeo.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(36 * 3), 3));
+    this.edgeGeo.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(36), 1));
+    this.edgeGeo.setIndex(idx);
+    this.edgeMat = new THREE.ShaderMaterial({ vertexShader: EDGE_VERT, fragmentShader: EDGE_FRAG, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+    this.edges = new THREE.Mesh(this.edgeGeo, this.edgeMat);
+    this.edges.frustumCulled = false;
+    this.edges.renderOrder = 12;
+    o.add(this.edges);
+
+    // 顶点亮点
+    const dg = new THREE.BufferGeometry();
+    dg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+    dg.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(3), 1));
+    dg.setAttribute('aBright', new THREE.BufferAttribute(new Float32Array(3), 1));
+    const dc = new Float32Array(9);
+    for (let i = 0; i < 3; i++) { const c = new THREE.Color(EDGE_COLORS[i]); dc[i * 3] = c.r; dc[i * 3 + 1] = c.g; dc[i * 3 + 2] = c.b; }
+    dg.setAttribute('aColor', new THREE.BufferAttribute(dc, 3));
+    this.dotsMat = new THREE.ShaderMaterial({ vertexShader: DOT_VERT, fragmentShader: DOT_FRAG, transparent: true, depthTest: false, depthWrite: false, uniforms: { uPixelRatio: { value: dpr() } } });
+    this.dots = new THREE.Points(dg, this.dotsMat);
+    this.dots.frustumCulled = false;
+    this.dots.renderOrder = 14;
+    o.add(this.dots);
+
+    // 手柄环
+    const rg = new THREE.BufferGeometry();
+    rg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+    rg.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(3), 1));
+    rg.setAttribute('aBright', new THREE.BufferAttribute(new Float32Array(3), 1));
+    rg.setAttribute('aColor', new THREE.BufferAttribute(dc.slice(), 3));
+    this.ringsMat = new THREE.ShaderMaterial({ vertexShader: DOT_VERT, fragmentShader: RING_FRAG, transparent: true, depthTest: false, depthWrite: false, uniforms: { uPixelRatio: { value: dpr() } } });
+    this.rings = new THREE.Points(rg, this.ringsMat);
     this.rings.frustumCulled = false;
-    this.rings.visible = false;
-    this.sm.overlayScene.add(this.rings);
+    this.rings.renderOrder = 15;
+    o.add(this.rings);
+
+    // 共振十字线
+    const cg = new THREE.BufferGeometry();
+    cg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12 * 3), 3));
+    cg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(12 * 3), 3));
+    this.crossMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthTest: false, depthWrite: false });
+    this.cross = new THREE.LineSegments(cg, this.crossMat);
+    this.cross.frustumCulled = false;
+    this.cross.renderOrder = 13;
+    o.add(this.cross);
 
     this.layout();
   }
 
+  private get k(): number {
+    return this.sm.viewH / Math.max(1, window.innerHeight);
+  }
+
   get center(): THREE.Vector3 {
-    return this.group.position;
+    return this.pos;
   }
 
   get uv(): THREE.Vector2 {
-    return this.sm.worldToUV(this.group.position);
+    return this.sm.worldToUV(this.pos);
   }
 
+  /** 半径（CSS px）：clamp(min(w,h)×0.088, 52, 92)，移动端 ×0.76 */
+  get radiusPx(): number {
+    const m = Math.min(window.innerWidth, window.innerHeight);
+    return THREE.MathUtils.clamp(m * 0.088, 52, 92) * (ENV.mobile ? 0.76 : 1);
+  }
+
+  /** 半径（世界单位） */
   get radius(): number {
-    return LAYOUT.anomaly.radius * this.sm.viewH;
+    return this.radiusPx * this.k;
   }
 
+  /** 半径（aspect 修正 uv 单位，供后处理透镜使用） */
   get radiusSq(): number {
-    return this.radius / this.sm.viewH;
+    return this.radiusPx / Math.max(1, window.innerHeight);
   }
 
-  /** 根据当前视口定位（中心 ≈ 50% X, 34% Y）；半径每帧由 viewH 派生 */
+  /** 根据当前视口定位（中心 ≈ 50% X, 34% Y 自上而下） */
   layout(): void {
     const c = this.sm.fractionToWorld(LAYOUT.anomaly.x, LAYOUT.anomaly.y);
-    this.group.position.set(c.x, c.y, 0.6);
-    this.group.rotation.z = this.angle;
+    this.pos.set(c.x, c.y, 0.6);
   }
 
   reset(): void {
@@ -226,41 +285,26 @@ export class SpatialAnomaly {
     this.resonanceUntil = Math.max(this.resonanceUntil, this.clock + seconds);
   }
 
-  get label(): string {
-    return this.state < 0.5 ? 'DORMANT' : this.state < 1.5 ? 'ACTIVE' : 'RESONANCE';
-  }
-
-  /** 当前是否处于激发共振 */
   get inResonance(): boolean {
     return this.resonanceUntil > this.clock;
   }
 
+  get label(): string {
+    if (this.inResonance) return 'RESONANCE';
+    if (this.dragging || this.hover || this.meteorNear) return 'ACTIVE';
+    return 'DORMANT';
+  }
+
   // ---------------- 顶点 / 命中 ----------------
-  /** 第 i 个顶点的世界坐标 */
   vertexWorld(i: number): THREE.Vector3 {
     return this.vWorld[i];
   }
 
-  private updateVertexWorld(): void {
-    const r = this.radius;
-    const c = Math.cos(this.angle), s = Math.sin(this.angle);
-    for (let i = 0; i < 3; i++) {
-      const ux = Math.cos(VERTEX_ANGLES[i]) * r;
-      const uy = Math.sin(VERTEX_ANGLES[i]) * r;
-      this.vWorld[i].set(
-        this.group.position.x + ux * c - uy * s,
-        this.group.position.y + ux * s + uy * c,
-        this.group.position.z
-      );
-    }
-  }
-
-  /** 命中半径（世界单位） */
   get vertexHitRadius(): number {
     return (VERTEX_HIT_PX / Math.max(1, window.innerHeight)) * this.sm.viewH;
   }
 
-  /** 指针命中的顶点索引（28px），无则 -1 */
+  /** 指针命中的顶点索引（26px），无则 -1 */
   hitTestVertex(worldPoint: THREE.Vector3): number {
     const rr = this.vertexHitRadius;
     for (let i = 0; i < 3; i++) {
@@ -271,14 +315,12 @@ export class SpatialAnomaly {
     return -1;
   }
 
-  /** 指针是否落在裂隙内部（用于 hover 与平移拖拽命中） */
-  hitTest(worldPoint: THREE.Vector3, margin = 1.25): boolean {
-    const d = worldPoint.distanceTo(this.group.position);
-    return d < this.radius * margin;
+  /** 指针是否落在裂隙附近（margin 为半径倍数；参考：2.4 内 ACTIVE） */
+  hitTest(worldPoint: THREE.Vector3, margin = 1): boolean {
+    return worldPoint.distanceTo(this.pos) < this.radius * margin;
   }
 
   // ---------------- 拖拽 ----------------
-  /** 按住内部：平移 */
   beginDrag(worldPoint: THREE.Vector3): void {
     this.dragging = true;
     this.dragMode = 'move';
@@ -293,28 +335,26 @@ export class SpatialAnomaly {
     this.dragMode = 'rotate';
     this.rotateIndex = index;
     this.hintVertex = index;
-    const a = Math.atan2(worldPoint.y - this.group.position.y, worldPoint.x - this.group.position.x);
-    this.grabOffset = a - this.angle;
+    this.grabOffset = Math.atan2(worldPoint.y - this.pos.y, worldPoint.x - this.pos.x) - this.angle;
     this.vel.set(0, 0);
   }
 
   dragTo(worldPoint: THREE.Vector3): void {
     if (!this.dragging) return;
     if (this.dragMode === 'rotate') {
-      const a = Math.atan2(worldPoint.y - this.group.position.y, worldPoint.x - this.group.position.x);
-      // 最短路径角度插值，避免 ±π 处跳变
-      const target = a - this.grabOffset;
-      let diff = target - this.angle;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      this.angle += diff;
+      const a = Math.atan2(worldPoint.y - this.pos.y, worldPoint.x - this.pos.x);
+      let target = a - this.grabOffset;
+      // 归一到 ±π，避免累积
+      while (target > Math.PI) target -= Math.PI * 2;
+      while (target < -Math.PI) target += Math.PI * 2;
+      this.angle = target;
       return;
     }
     const dx = worldPoint.x - this.lastPointer.x;
     const dy = worldPoint.y - this.lastPointer.y;
     this.vel.set(dx, dy);
-    this.group.position.x += dx;
-    this.group.position.y += dy;
+    this.pos.x += dx;
+    this.pos.y += dy;
     this.lastPointer.copy(worldPoint);
   }
 
@@ -322,120 +362,192 @@ export class SpatialAnomaly {
     this.dragging = false;
     this.dragMode = 'none';
     this.rotateIndex = -1;
-    if (this.hintVertex >= 0 && !this.vertexHovered) this.hintVertex = -1;
+    if (!this.vertexHovered) this.hintVertex = -1;
   }
 
   private vertexHovered = false;
 
-  /** 由 InteractionManager 设置顶点悬停索引（-1 无） */
   setVertexHover(index: number): void {
     this.vertexHovered = index >= 0;
     if (index >= 0) this.hintVertex = index;
-    else if (!this.dragging || this.dragMode !== 'rotate') this.hintVertex = -1;
+    else if (this.dragMode !== 'rotate') this.hintVertex = -1;
+  }
+
+  get rotating(): boolean {
+    return this.dragging && this.dragMode === 'rotate';
   }
 
   // ---------------- 每帧 ----------------
   tick(dt: number, t: number, introTime: number): void {
     this.clock = t;
-    const u = this.lineMat.uniforms;
-    u.uTime.value = t;
+    const k = this.k;
+    const dpr = this.sm.renderer.getPixelRatio();
+    const introK = THREE.MathUtils.clamp((introTime - 1.0) / 2.0, 0, 1);
+    const intro = introK * introK * (3 - 2 * introK);
 
-    // 状态缓动（禁止闪现）
+    // ---- 状态：activeAmount（lerp 2.8）/ resonanceAmount（上升 4.5 / 衰减 2.4） ----
     const inRes = this.inResonance;
-    const target = inRes ? 2 : this.hover || this.meteorNear ? 1 : 0;
-    this.state += (target - this.state) * (1 - Math.exp(-dt * 2.2));
+    const actTarget = inRes ? 1.0 : this.dragging || this.hover || this.meteorNear ? 0.88 : 0;
+    this.state += (actTarget - this.state) * (1 - Math.exp(-dt * 2.8));
+    const resTarget = inRes ? 1 : 0;
+    this.resLevel += (resTarget - this.resLevel) * (1 - Math.exp(-dt * (inRes ? 4.5 : 2.4)));
+    const act = this.state;
+    const res = this.resLevel;
 
-    // 惯性
-    if (!this.dragging && this.vel.lengthSq() > 1e-8) {
-      this.group.position.x += this.vel.x;
-      this.group.position.y += this.vel.y;
-      this.vel.multiplyScalar(Math.exp(-dt * 3.5));
-      const m = this.radius * 0.8;
-      const hw = this.sm.viewW / 2 - m;
-      const hh = this.sm.viewH / 2 - m;
-      if (Math.abs(this.group.position.x) > hw) {
-        this.group.position.x = Math.sign(this.group.position.x) * hw;
-        this.vel.x *= -0.4;
-      }
-      if (Math.abs(this.group.position.y) > hh) {
-        this.group.position.y = Math.sign(this.group.position.y) * hh;
-        this.vel.y *= -0.4;
-      }
+    // ---- 惯性（松手后位置钳制在 0.10..0.88 / 0.12..0.82）----
+    if (!this.dragging && this.vel.lengthSq() > 1e-10) {
+      this.pos.x += this.vel.x;
+      this.pos.y += this.vel.y;
+      this.vel.multiplyScalar(Math.exp(-dt * 1.8));
+      const W = this.sm.viewW, H = this.sm.viewH;
+      this.pos.x = THREE.MathUtils.clamp(this.pos.x, -W * 0.4, W * 0.38);
+      this.pos.y = THREE.MathUtils.clamp(this.pos.y, -H * 0.38, H * 0.38);
     }
-    this.group.rotation.z = this.angle;
-    this.group.scale.setScalar(this.radius);
-    this.updateVertexWorld();
 
-    // 边缘低频随机高光（同一时刻只有一条边脉冲）
-    if (inRes) {
-      this.glow = [1, 1, 1];
-    } else {
-      if (this.pulseEdge < 0 && t > this.nextPulse) {
-        this.pulseEdge = (Math.random() * 3) | 0;
-        this.pulseStart = t;
-      }
-      if (this.pulseEdge >= 0) {
-        const ph = (t - this.pulseStart) / 1.3;
-        if (ph >= 1) {
-          this.pulseEdge = -1;
-          this.nextPulse = t + 1.5 + Math.random() * 2.5;
-          this.glow = [0, 0, 0];
-        } else {
-          const amp = this.state > 0.5 ? 1 : 0.45;
-          for (let i = 0; i < 3; i++) this.glow[i] = i === this.pulseEdge ? Math.sin(ph * Math.PI) ** 2 * amp : 0;
-        }
-      }
-    }
-    u.uGlow0.value = this.glow[0];
-    u.uGlow1.value = this.glow[1];
-    u.uGlow2.value = this.glow[2];
-    u.uBase.value = 0.1 + this.state * 0.22;
-
-    const k = THREE.MathUtils.clamp((introTime - 1.0) / 2.4, 0, 1);
-    u.uIntro.value = k * k * (3 - 2 * k);
-
-    // 顶点辉光：DORMANT 偶尔微弱闪烁，RESONANCE 三顶点同时高光
-    this.vertMat.uniforms.uPixelRatio.value =
-      this.sm.renderer.getPixelRatio() * (0.12 + 0.35 * this.state + 0.1 * Math.sin(t * 1.7));
-    const vgeo = this.verts.geometry.getAttribute('aBright') as THREE.BufferAttribute;
+    // ---- 顶点（不对称 + wobble）----
+    const r = this.radius;
+    const wobble = Math.sin(t * 0.55) * 0.04;
+    const wob = [wobble, -wobble * 0.8, wobble * 0.5];
     for (let i = 0; i < 3; i++) {
-      const flick = 0.5 + 0.5 * Math.sin(t * (0.7 + i * 0.3) + i * 2.0);
-      vgeo.setX(i, VERTEX_BRIGHT[i] * (0.25 + 0.35 * flick * (this.state < 0.5 ? 1 : 0.2) + 0.9 * this.state));
+      const a = this.angle + VERTEX_BASE[i] + wob[i];
+      const rr = r * VERTEX_RADII[i];
+      this.vWorld[i].set(this.pos.x + Math.cos(a) * rr, this.pos.y + Math.sin(a) * rr, 0.6);
     }
-    vgeo.needsUpdate = true;
+    const z = 0.6;
 
-    // 共振强度：仅 RESONANCE（state ≥ 1.5）时升起，其余状态平滑归零 → 月面恢复黑白灰
-    const resTarget = THREE.MathUtils.smoothstep(this.state, 1.35, 1.9) * (inRes ? 1 : 0.9);
-    this.resLevel += (resTarget - this.resLevel) * (1 - Math.exp(-dt * 2.5));
+    // ---- 内部透镜环 ----
+    this.ringSprite.position.set(this.pos.x, this.pos.y, z - 0.1);
+    this.ringSprite.scale.setScalar(r * 1.25 * 2);
+    this.ringMat.opacity = (0.025 + act * 0.055 + res * 0.08) * 4.0 * intro;
 
-    // 顶点圆环提示
-    this.rings.visible = this.hintVertex >= 0;
-    if (this.rings.visible) {
-      const rp = this.rings.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const rb = this.rings.geometry.getAttribute('aBright') as THREE.BufferAttribute;
-      for (let i = 0; i < 3; i++) {
-        rp.setXYZ(i, this.vWorld[i].x, this.vWorld[i].y, this.vWorld[i].z + 0.2);
-        rb.setX(i, i === this.hintVertex ? 1 : 0);
+    // ---- RGB 残影三角 ----
+    const showGhost = act > 0.18 || res > 0.05;
+    const shift = (1.5 + visual.dispersion * 4.5) * (act * 0.55 + res * 1.1) * visual.distortionStrength * k;
+    for (let g = 0; g < 3; g++) {
+      const loop = this.ghosts[g];
+      loop.visible = showGhost;
+      if (!showGhost) continue;
+      const ang = (g / 3) * Math.PI * 2 + t * 0.2;
+      const ox = Math.cos(ang) * shift, oy = -Math.sin(ang) * shift;
+      const pos = loop.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < 3; i++) pos.setXYZ(i, this.vWorld[i].x + ox, this.vWorld[i].y + oy, z);
+      pos.needsUpdate = true;
+      this.ghostMats[g].opacity = (0.08 + act * 0.10 + res * 0.22) * intro;
+    }
+
+    // ---- 边缘脉冲 ----
+    for (let i = 0; i < 3; i++) {
+      this.edgeTimers[i] -= dt;
+      if (this.edgeTimers[i] <= 0) {
+        this.edgePhase[i] = Math.random() < 0.35 ? 1.0 : 0.12;
+        this.edgeTimers[i] = 1.6 + Math.random() * 3.8;
       }
-      rp.needsUpdate = true;
-      rb.needsUpdate = true;
-      this.ringMat.uniforms.uPixelRatio.value = this.sm.renderer.getPixelRatio();
+      this.edgePhase[i] += (0.08 - this.edgePhase[i]) * (1 - Math.exp(-dt * 1.2));
     }
 
-    if (this.label !== this.lastLabel) {
-      this.lastLabel = this.label;
-      events.emit('anomaly:state', { state: this.state, label: this.label });
+    // ---- 碎片边丝带 ----
+    const baseAlpha = THREE.MathUtils.clamp(0.14 + act * 0.42 + res * 0.45, 0.12, 0.92);
+    const ep = this.edgeGeo.getAttribute('position') as THREE.BufferAttribute;
+    const ec = this.edgeGeo.getAttribute('aColor') as THREE.BufferAttribute;
+    const ea = this.edgeGeo.getAttribute('aA') as THREE.BufferAttribute;
+    let s = 0;
+    for (let i = 0; i < 3; i++) {
+      const v1 = this.vWorld[i], v2 = this.vWorld[(i + 1) % 3];
+      const ex = v2.x - v1.x, ey = v2.y - v1.y;
+      const len = Math.hypot(ex, ey) || 1;
+      const nx = -ey / len, ny = ex / len;
+      const glow = Math.max(this.edgePhase[i], res * 0.95);
+      const edgeColor = new THREE.Color(EDGE_COLORS[i]);
+      const col = glow > 0.38 ? edgeColor : GRAY;
+      const alpha = glow > 0.38 ? THREE.MathUtils.clamp(baseAlpha * 0.9 + glow * 0.45, 0, 0.98) : baseAlpha * 0.75;
+      const width = (glow > 0.4 ? 1.35 : 0.9) * k * 0.5;
+      const fo = Math.sin(t * 0.9 + i * 2.1) * 1.6 * (0.4 + act) * k;
+      const segs: [number, number, number][] = [[0, 0.36, 0], [0.43, 0.72, fo], [0.78, 0.98, -fo * 0.55]];
+      for (const [t0, t1, off] of segs) {
+        const x0 = v1.x + ex * t0 + nx * off, y0 = v1.y + ey * t0 + ny * off;
+        const x1 = v1.x + ex * t1 + nx * off, y1 = v1.y + ey * t1 + ny * off;
+        ep.setXYZ(s, x0 + nx * width, y0 + ny * width, z);
+        ep.setXYZ(s + 1, x0 - nx * width, y0 - ny * width, z);
+        ep.setXYZ(s + 2, x1 + nx * width, y1 + ny * width, z);
+        ep.setXYZ(s + 3, x1 - nx * width, y1 - ny * width, z);
+        for (let q = 0; q < 4; q++) {
+          ec.setXYZ(s + q, col.r, col.g, col.b);
+          ea.setX(s + q, alpha * intro);
+        }
+        s += 4;
+      }
+    }
+    ep.needsUpdate = true; ec.needsUpdate = true; ea.needsUpdate = true;
+
+    // ---- 顶点亮点 / 手柄环 ----
+    const hotAll = this.rotating;
+    const dp = this.dots.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const ds = this.dots.geometry.getAttribute('aSize') as THREE.BufferAttribute;
+    const db = this.dots.geometry.getAttribute('aBright') as THREE.BufferAttribute;
+    const dcAttr = this.dots.geometry.getAttribute('aColor') as THREE.BufferAttribute;
+    const rp = this.rings.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const rs = this.rings.geometry.getAttribute('aSize') as THREE.BufferAttribute;
+    const rb = this.rings.geometry.getAttribute('aBright') as THREE.BufferAttribute;
+    for (let i = 0; i < 3; i++) {
+      const v = this.vWorld[i];
+      const w = VERTEX_WEIGHTS[i];
+      const ecol = new THREE.Color(EDGE_COLORS[i]);
+      dp.setXYZ(i, v.x, v.y, z + 0.2);
+      ds.setX(i, 2 * (1.6 + (res > 0.2 ? 1.8 : act) * w));
+      db.setX(i, THREE.MathUtils.clamp((0.32 + act * 0.45 + res * 0.6) * w, 0, 1) * intro);
+      const vc = res > 0.15 ? ecol : MOON_RGB;
+      dcAttr.setXYZ(i, vc.r, vc.g, vc.b);
+
+      const hot = hotAll || this.hintVertex === i;
+      const show = act > 0.28 || res > 0.12 || this.hintVertex === i || hotAll;
+      rp.setXYZ(i, v.x, v.y, z + 0.3);
+      rs.setX(i, (hot ? 9 : 6.5) * 2 / 0.88);
+      rb.setX(i, show ? (hot ? 0.85 : THREE.MathUtils.clamp(act * 0.45, 0, 0.5)) * intro : 0);
+    }
+    dp.needsUpdate = true; ds.needsUpdate = true; db.needsUpdate = true; dcAttr.needsUpdate = true;
+    rp.needsUpdate = true; rs.needsUpdate = true; rb.needsUpdate = true;
+    this.dotsMat.uniforms.uPixelRatio.value = dpr;
+    this.ringsMat.uniforms.uPixelRatio.value = dpr;
+    // ---- 共振十字线：每顶点 ±14×res px 的水平/垂直线 ----
+    this.rebuildCross(k, res);
+    this.crossMat.opacity = res * 0.45 * intro;
+    this.cross.visible = res > 0.12;
+
+    const label = this.label;
+    if (label !== this.lastLabel) {
+      this.lastLabel = label;
+      events.emit('anomaly:state', { state: act, label });
     }
   }
 
+  /** 共振十字线：每顶点 ±14×res px 的水平/垂直线（12 顶点） */
+  private rebuildCross(k: number, res: number): void {
+    const pos = this.cross.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const cc = this.cross.geometry.getAttribute('color') as THREE.BufferAttribute;
+    const arm = 14 * res * k;
+    for (let i = 0; i < 3; i++) {
+      const v = this.vWorld[i];
+      const c = new THREE.Color(EDGE_COLORS[i]);
+      const base = i * 4;
+      pos.setXYZ(base, v.x - arm, v.y, 0.85);
+      pos.setXYZ(base + 1, v.x + arm, v.y, 0.85);
+      pos.setXYZ(base + 2, v.x, v.y - arm, 0.85);
+      pos.setXYZ(base + 3, v.x, v.y + arm, 0.85);
+      for (let q = 0; q < 4; q++) cc.setXYZ(base + q, c.r, c.g, c.b);
+    }
+    pos.needsUpdate = true;
+    cc.needsUpdate = true;
+  }
+
   dispose(): void {
-    this.sm.overlayScene.remove(this.group);
-    this.sm.overlayScene.remove(this.rings);
-    this.lines.geometry.dispose();
-    this.lineMat.dispose();
-    this.verts.geometry.dispose();
-    this.vertMat.dispose();
-    this.rings.geometry.dispose();
-    this.ringMat.dispose();
+    const o = this.sm.overlayScene;
+    o.remove(this.ringSprite); o.remove(this.edges); o.remove(this.dots); o.remove(this.rings); o.remove(this.cross);
+    for (const g of this.ghosts) o.remove(g);
+    this.ringSprite.geometry.dispose(); this.ringTex.dispose(); this.ringMat.dispose();
+    for (let i = 0; i < 3; i++) { this.ghosts[i].geometry.dispose(); this.ghostMats[i].dispose(); }
+    this.edgeGeo.dispose(); this.edgeMat.dispose();
+    this.dots.geometry.dispose(); this.dotsMat.dispose();
+    this.rings.geometry.dispose(); this.ringsMat.dispose();
+    this.cross.geometry.dispose(); this.crossMat.dispose();
   }
 }

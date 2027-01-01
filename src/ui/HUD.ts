@@ -18,7 +18,7 @@ const PRISM_KEY: Record<string, string> = { DORMANT: 'state.dormant', ACTIVE: 's
  */
 export class HUD {
   readonly el: HTMLElement;
-  /** 右上角按钮组（语言切换 + 控制台入口） */
+  /** 左下角按钮组（语言切换 + 控制台入口） */
   readonly topright: HTMLElement;
   readonly langButton: HTMLButtonElement;
   private toastEl: HTMLElement;
@@ -38,7 +38,7 @@ export class HUD {
         <h1>LUNAR DISPERSION</h1>
         <p><span data-i18n="app.subtitle.a"></span><br/><span data-i18n="app.subtitle.b"></span></p>
       </div>
-      <div class="hud-topright"></div>
+      <div class="hud-actions"></div>
       <div class="hud-data">
         <div><span data-i18n="hud.sector"></span><b>07-A</b></div>
         <div><span data-i18n="hud.light"></span><b class="lit" data-k="light">WHITE</b></div>
@@ -49,7 +49,7 @@ export class HUD {
       <div class="hud-hint glass"><kbd>SPACE</kbd><span data-i18n="hints.keys"></span></div>
       <div class="hud-toast glass"></div>`;
     parent.appendChild(this.el);
-    this.topright = this.el.querySelector('.hud-topright') as HTMLElement;
+    this.topright = this.el.querySelector('.hud-actions') as HTMLElement;
 
     this.langButton = document.createElement('button');
     this.langButton.className = 'lang-button glass';

@@ -56,12 +56,12 @@ export class InteractionManager {
     // hover：顶点 → 圆环提示 + grab；内部 → move + ACTIVE 显现
     const vi = this.anomaly.hitTestVertex(world);
     this.anomaly.setVertexHover(vi);
-    const nearAnomaly = vi >= 0 || this.anomaly.hitTest(world, 1.7);
+    const nearAnomaly = vi >= 0 || this.anomaly.hitTest(world, 2.4);
     this.anomaly.setHover(nearAnomaly);
 
     let cursor: string | null = null;
     if (vi >= 0) cursor = 'grab';
-    else if (this.anomaly.hitTest(world, 1.25)) cursor = 'move';
+    else if (this.anomaly.hitTest(world, 0.8)) cursor = 'move';
     if (!cursor) {
       this.raycaster.setFromCamera(new THREE.Vector2(uv.x * 2 - 1, uv.y * 2 - 1), this.sm.camera);
       const overMoon = this.moon.hitTest(this.raycaster) !== null;
@@ -94,7 +94,7 @@ export class InteractionManager {
     }
 
     // 3. 空间裂隙内部拖动 → 平移
-    if (this.anomaly.hitTest(world, 1.25)) {
+    if (this.anomaly.hitTest(world, 0.8)) {
       this.anomaly.beginDrag(world);
       this.setCursor('grabbing');
       return;

@@ -6,7 +6,7 @@ import { events } from './core/EventManager';
 import { ASCIIEngine } from './ascii/ASCIIEngine';
 import { lightPhase } from './ascii/SpectrumMapper';
 import { StarField } from './scenes/StarField';
-import { Nebula } from './scenes/Nebula';
+import { Nebula, type NebulaInput } from './scenes/Nebula';
 import { BackgroundHalo } from './scenes/BackgroundHalo';
 import { Moon } from './scenes/Moon';
 import { LunarDust } from './scenes/LunarDust';
@@ -48,7 +48,7 @@ function boot(): void {
   const nebula = new Nebula(sm);
   const anomaly = new SpatialAnomaly(sm);
   const dust = new LunarDust(sm, moon, ascii.mapper);
-  const meteors = new MeteorSystem(sm);
+  const meteors = new MeteorSystem(sm, ascii.mapper.dustTexture, ascii.mapper.dustCount);
   const hud = new HUD(hudRoot);
   const panel = new ControlPanel(hud.topright, {
     spawnMeteor: () => meteors.spawnNow(),
@@ -81,6 +81,13 @@ function boot(): void {
       uResLevel: ascii.material.uniforms.uResLevel.value,
     }),
     clock: () => anim.time,
+    /** 验证用：指针 → 世界坐标 与顶点 0 的实际距离 */
+    probe: (x: number, y: number) => {
+      const uv = sm.pointerToUV(x, y);
+      const w = sm.uvToWorld(uv);
+      const v = anomaly.vertexWorld(0);
+      return { uv: [uv.x, uv.y], w: [w.x, w.y, w.z], v: [v.x, v.y, v.z], hit: anomaly.hitTestVertex(w), rr: anomaly.vertexHitRadius, hint: anomaly.hintVertex };
+    },
     /** 验证用：按固定步长推进场景时间 */
     advance: (seconds: number) => {
       const steps = Math.max(1, Math.round(seconds / 0.05));
@@ -147,15 +154,20 @@ function boot(): void {
   const rayDir3 = new THREE.Vector3();
   const meteorOffUV = new THREE.Vector2(-10, -10);
   let lastRes = 0;
+  const nebulaInput: NebulaInput = { pointer: new THREE.Vector2(), anomalyUV: new THREE.Vector2(), anomalyStrength: 0.14 };
 
   const update = (dt: number, t: number) => {
     if (introStart < 0) introStart = t;
     const introT = t - introStart;
 
     interaction.tick(dt);
-    halo.tick(t, introT);
+    // 星云 / 背景：指针视差（NDC）+ 裂隙透镜强度（active + resonance×0.8）
+    nebulaInput.pointer.copy(interaction.parallax);
+    nebulaInput.anomalyUV.copy(anomaly.uv);
+    nebulaInput.anomalyStrength = 0.14 + anomaly.state + anomaly.resLevel * 0.8;
+    halo.tick(t, introT, nebulaInput);
     stars.tick(t, interaction.parallax, introT);
-    nebula.tick(t, interaction.parallax, introT);
+    nebula.tick(t, introT, nebulaInput);
     anomaly.tick(dt, t, introT);
 
     moonUV.copy(sm.worldToUV(moon.center));
@@ -212,7 +224,6 @@ function boot(): void {
     sm.resize();
     moon.layout();
     anomaly.layout();
-    halo.layout();
     clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(() => {
       stars.rebuild();

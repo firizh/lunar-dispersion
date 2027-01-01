@@ -137,7 +137,10 @@ void main() {
     base = mix(base, lit, 0.85 + 0.15 * s);
   }
 
-  vec3 final = mix(uBg, base, glyph * a);
+  // 底色：暗部场景色（星云光斑 / 背景洗色）透出，亮部（月面）保持字符结构
+  vec3 sceneTint = col * (1.0 - smoothstep(0.28, 0.65, lumRaw));
+  vec3 bg = uBg + sceneTint * 0.85;
+  vec3 final = mix(bg, base, glyph * a);
 
   if (uGrid > 0.5) {
     float gb = step(0.955, max(sub.x, sub.y));
